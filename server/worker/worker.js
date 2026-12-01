@@ -1,0 +1,414 @@
+// EEPROM Programmer Device — Cloudflare Worker (separate from AHTH Graph Generator)
+//
+// Bindings (Worker > Settings):
+//   D1 database binding  DB              (tables: schema.sql)
+//   Secret               SESSION_SECRET  (long random text, signs login tokens)
+//   Secret               ADMIN_EMAIL     (this email becomes admin + approved on register)
+//
+// Web  (Authorization: Bearer <token>)          Device (Authorization: Device <id>:<secret>)
+//   POST /api/register {email,name,password}      POST /dev/pair/start {id, secret, fw} -> {code, expires}
+//   POST /api/login    {email,password}           GET  /dev/pair/check  -> {paired, name}
+//   GET  /api/me                                  GET  /dev/poll        -> {name, job|null}
+//   POST /api/password {old,new}                  GET  /dev/files/:id   -> bytes (only for its pending job)
+//   GET  /api/devices                             POST /dev/jobs/:id {result: accepted|rejected, note}
+//   POST /api/devices/pair {code}                 POST /dev/files?name=x.bin  (body = bytes)
+//   POST /api/devices/:id {name}                  POST /dev/unpair
+//   DELETE /api/devices/:id
+//   GET  /api/files   POST /api/files?name=x.bin (bytes)   GET/DELETE /api/files/:id
+//   GET  /api/jobs    POST /api/jobs {device_id,file_id}    POST /api/jobs/:id/resend   DELETE /api/jobs/:id
+//   GET  /api/admin/users   POST /api/admin/users/:id {status?, role?}   DELETE /api/admin/users/:id
+
+const ALLOWED_ORIGINS = [
+  "https://eeprom-programmer-device.github.io",
+  "http://localhost:8000",
+  "http://127.0.0.1:8000",
+];
+const SESSION_S  = 7 * 24 * 3600;   // login lasts 7 days
+const PAIR_TTL_S = 600;             // pairing code valid 10 min
+const ONLINE_S   = 40;              // device polls every 10 s; seen within 40 s = online
+const SEEN_EVERY = 30;              // write last_seen at most every 30 s (saves D1 writes)
+const FILE_MAX   = 32768;           // largest EEPROM = 256 kbit = 32 KB
+const PBKDF2_IT  = 100000;          // Workers allow up to 100000
+
+const now = () => Math.floor(Date.now() / 1000);
+const enc = new TextEncoder();
+
+// ---------- helpers ----------
+function cors(req) {
+  const o = req.headers.get("Origin");
+  const h = {
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+  if (o && ALLOWED_ORIGINS.includes(o)) h["Access-Control-Allow-Origin"] = o;
+  return h;
+}
+const json = (req, data, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...cors(req), "Content-Type": "application/json" } });
+const fail = (req, status, error) => json(req, { error }, status);
+
+function b64(buf) {
+  let s = "";
+  for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
+  return btoa(s);
+}
+function unb64(s) {
+  const bin = atob(s);
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+const b64url = (buf) => b64(buf).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function sha256hex(text) {
+  const d = await crypto.subtle.digest("SHA-256", enc.encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function same(a, b) {                       // constant-time string compare
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+async function body(req) {
+  try { return await req.json(); } catch { return {}; }
+}
+function cleanName(n) {                     // file names: letters, digits, _ - . only
+  n = String(n || "").split(/[\\/]/).pop().replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 47);
+  n = n.toLowerCase().endsWith(".bin") ? n.slice(0, -4) + ".bin" : n.slice(0, 43) + ".bin";   // device lists *.bin only
+  return n;
+}
+function bytesOf(v) {                       // D1 returns BLOB as Array<number> or ArrayBuffer
+  return v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v || []);
+}
+
+// ---------- passwords ----------
+async function hashPass(pw, saltB64, it = PBKDF2_IT) {
+  const salt = saltB64 ? unb64(saltB64) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: it }, key, 256);
+  return `pbkdf2$${it}$${b64(salt)}$${b64(bits)}`;
+}
+async function checkPass(pw, stored) {
+  const [alg, it, salt] = String(stored).split("$");
+  if (alg !== "pbkdf2") return false;
+  return same(await hashPass(pw, salt, Number(it)), stored);
+}
+
+// ---------- sessions (signed token, no D1 write) ----------
+async function hmac(env, text) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(env.SESSION_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
+}
+async function makeToken(env, uid) {
+  const p = `${uid}.${now() + SESSION_S}`;
+  return `${p}.${await hmac(env, p)}`;
+}
+async function webUser(req, env) {
+  const m = (req.headers.get("Authorization") || "").match(/^Bearer (\d+)\.(\d+)\.([\w-]+)$/);
+  if (!m || Number(m[2]) < now()) return null;
+  if (!same(await hmac(env, `${m[1]}.${m[2]}`), m[3])) return null;
+  const u = await env.DB.prepare("SELECT id, email, name, role, status FROM users WHERE id = ?").bind(Number(m[1])).first();
+  return u && u.status === "approved" ? u : null;
+}
+
+// ---------- device auth ----------
+function devCred(req) {
+  const m = (req.headers.get("Authorization") || "").match(/^Device ([A-Z0-9-]{1,64}):([0-9a-f]{32,64})$/);
+  return m ? { id: m[1], secret: m[2] } : null;
+}
+async function devAuth(req, env) {
+  const c = devCred(req);
+  if (!c) return null;
+  const d = await env.DB.prepare("SELECT * FROM devices WHERE id = ?").bind(c.id).first();
+  if (!d || !same(d.token_hash, await sha256hex(c.secret))) return null;
+  return d;
+}
+
+// ---------- routes: account ----------
+async function register(req, env) {
+  const b = await body(req);
+  const email = String(b.email || "").trim().toLowerCase();
+  const name = String(b.name || "").trim().slice(0, 60);
+  const pw = String(b.password || "");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail(req, 400, "bad_email");
+  if (pw.length < 8) return fail(req, 400, "short_password");
+  if (await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first()) return fail(req, 409, "email_taken");
+  const admin = env.ADMIN_EMAIL && email === String(env.ADMIN_EMAIL).trim().toLowerCase();
+  await env.DB.prepare("INSERT INTO users (email, name, pass, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(email, name, await hashPass(pw), admin ? "admin" : "user", admin ? "approved" : "pending", now()).run();
+  return json(req, { ok: true, status: admin ? "approved" : "pending" });
+}
+
+async function login(req, env) {
+  const b = await body(req);
+  const email = String(b.email || "").trim().toLowerCase();
+  const u = await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
+  if (!u || !(await checkPass(String(b.password || ""), u.pass))) return fail(req, 401, "wrong_login");
+  if (u.status !== "approved") return fail(req, 403, u.status);     // pending | rejected
+  return json(req, { token: await makeToken(env, u.id), user: { id: u.id, email: u.email, name: u.name, role: u.role } });
+}
+
+async function changePass(req, env, u) {
+  const b = await body(req);
+  const row = await env.DB.prepare("SELECT pass FROM users WHERE id = ?").bind(u.id).first();
+  if (!(await checkPass(String(b.old || ""), row.pass))) return fail(req, 401, "wrong_password");
+  if (String(b.new || "").length < 8) return fail(req, 400, "short_password");
+  await env.DB.prepare("UPDATE users SET pass = ? WHERE id = ?").bind(await hashPass(String(b.new)), u.id).run();
+  return json(req, { ok: true });
+}
+
+// ---------- routes: admin ----------
+async function adminUsers(req, env) {
+  const r = await env.DB.prepare("SELECT id, email, name, role, status, created_at FROM users ORDER BY status = 'pending' DESC, created_at").all();
+  return json(req, { users: r.results });
+}
+async function adminSet(req, env, u, id) {
+  if (id === u.id) return fail(req, 400, "not_yourself");
+  const b = await body(req);
+  if (b.status && ["pending", "approved", "rejected"].includes(b.status))
+    await env.DB.prepare("UPDATE users SET status = ? WHERE id = ?").bind(b.status, id).run();
+  if (b.role && ["user", "admin"].includes(b.role))
+    await env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(b.role, id).run();
+  return json(req, { ok: true });
+}
+async function adminDelete(req, env, u, id) {
+  if (id === u.id) return fail(req, 400, "not_yourself");
+  await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id).run();
+  return json(req, { ok: true });
+}
+
+// ---------- routes: devices (web) ----------
+async function listDevices(req, env) {
+  const r = await env.DB.prepare(
+    `SELECT d.id, d.name, d.fw, d.paired_at, d.last_seen, u.name AS paired_by_name, u.email AS paired_by_email,
+            (SELECT COUNT(*) FROM jobs j WHERE j.device_id = d.id AND j.status = 'pending') AS pending
+       FROM devices d LEFT JOIN users u ON u.id = d.paired_by ORDER BY d.name, d.id`).all();
+  const t = now();
+  return json(req, { now: t, devices: r.results.map((d) => ({ ...d, online: t - d.last_seen <= ONLINE_S })) });
+}
+async function pairClaim(req, env, u) {
+  const code = String((await body(req)).code || "").replace(/\D/g, "");
+  if (code.length !== 6) return fail(req, 400, "bad_code");
+  const p = await env.DB.prepare("SELECT * FROM pair_codes WHERE code = ? AND expires >= ?").bind(code, now()).first();
+  if (!p) return fail(req, 404, "code_not_found");
+  const old = await env.DB.prepare("SELECT name FROM devices WHERE id = ?").bind(p.device_id).first();
+  const name = old ? old.name : p.device_id.replace("EEPROM-PROGRAMMER-", "Programmer ").slice(0, 40);
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO devices (id, name, token_hash, fw, paired_by, paired_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET token_hash = excluded.token_hash, fw = excluded.fw,
+         paired_by = excluded.paired_by, paired_at = excluded.paired_at, last_seen = excluded.last_seen`)
+      .bind(p.device_id, name, p.secret_hash, p.fw, u.id, now(), now()),
+    env.DB.prepare("DELETE FROM pair_codes WHERE device_id = ? OR expires < ?").bind(p.device_id, now()),
+  ]);
+  return json(req, { ok: true, id: p.device_id, name });
+}
+async function renameDevice(req, env, id) {
+  const name = String((await body(req)).name || "").trim().slice(0, 40);
+  if (!name) return fail(req, 400, "empty_name");
+  await env.DB.prepare("UPDATE devices SET name = ? WHERE id = ?").bind(name, id).run();
+  return json(req, { ok: true });
+}
+async function unpairDevice(req, env, id) {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(id),
+    env.DB.prepare("UPDATE jobs SET status = 'cancelled', updated_at = ? WHERE device_id = ? AND status = 'pending'").bind(now(), id),
+  ]);
+  return json(req, { ok: true });
+}
+
+// ---------- routes: files + jobs (web) ----------
+async function listFiles(req, env) {
+  const r = await env.DB.prepare(
+    `SELECT f.id, f.name, f.size, f.source, f.device_id, f.created_at, u.name AS user_name, d.name AS device_name
+       FROM files f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN devices d ON d.id = f.device_id
+      ORDER BY f.created_at DESC LIMIT 300`).all();
+  return json(req, { files: r.results });
+}
+async function readBytes(req) {
+  const buf = new Uint8Array(await req.arrayBuffer());
+  return buf.length && buf.length <= FILE_MAX ? buf : null;
+}
+async function uploadFile(req, env, u, url) {
+  const data = await readBytes(req);
+  if (!data) return fail(req, 400, "bad_size");
+  const name = cleanName(url.searchParams.get("name"));
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, source, user_id, created_at) VALUES (?, ?, ?, 'web', ?, ?)")
+    .bind(name, data.length, data, u.id, now()).run();
+  return json(req, { ok: true, id: r.meta.last_row_id, name });
+}
+async function fileBytes(req, env, id) {
+  const f = await env.DB.prepare("SELECT name, data FROM files WHERE id = ?").bind(id).first();
+  if (!f) return fail(req, 404, "not_found");
+  return new Response(bytesOf(f.data), { headers: {
+    ...cors(req), "Content-Type": "application/octet-stream",
+    "Content-Disposition": `attachment; filename="${f.name}"`, "X-File-Name": f.name,
+    "Access-Control-Expose-Headers": "X-File-Name",
+  } });
+}
+async function deleteFile(req, env, id) {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM files WHERE id = ?").bind(id),
+    env.DB.prepare("UPDATE jobs SET status = 'cancelled', note = 'file deleted', updated_at = ? WHERE file_id = ? AND status = 'pending'").bind(now(), id),
+  ]);
+  return json(req, { ok: true });
+}
+async function listJobs(req, env) {
+  const r = await env.DB.prepare(
+    `SELECT j.id, j.device_id, j.kind, j.file_id, j.status, j.note, j.created_at, j.updated_at,
+            f.name AS file_name, f.size AS file_size, d.name AS device_name, u.name AS user_name
+       FROM jobs j LEFT JOIN files f ON f.id = j.file_id LEFT JOIN devices d ON d.id = j.device_id
+       LEFT JOIN users u ON u.id = j.user_id ORDER BY j.id DESC LIMIT 100`).all();
+  return json(req, { jobs: r.results });
+}
+async function createJob(req, env, u) {
+  const b = await body(req);
+  const dev = await env.DB.prepare("SELECT id FROM devices WHERE id = ?").bind(String(b.device_id || "")).first();
+  const f = await env.DB.prepare("SELECT id FROM files WHERE id = ?").bind(Number(b.file_id)).first();
+  if (!dev || !f) return fail(req, 404, "not_found");
+  const r = await env.DB.prepare(
+    "INSERT INTO jobs (device_id, kind, file_id, status, user_id, created_at, updated_at) VALUES (?, 'file', ?, 'pending', ?, ?, ?)")
+    .bind(dev.id, f.id, u.id, now(), now()).run();
+  return json(req, { ok: true, id: r.meta.last_row_id });
+}
+async function resendJob(req, env, id) {        // rejected / cancelled -> pending again (device asks again)
+  const r = await env.DB.prepare(
+    `UPDATE jobs SET status = 'pending', note = '', updated_at = ? WHERE id = ? AND status IN ('rejected', 'cancelled')
+       AND EXISTS (SELECT 1 FROM files f WHERE f.id = jobs.file_id) AND EXISTS (SELECT 1 FROM devices d WHERE d.id = jobs.device_id)`)
+    .bind(now(), id).run();
+  return r.meta.changes ? json(req, { ok: true }) : fail(req, 409, "cannot_resend");
+}
+async function cancelJob(req, env, id) {
+  await env.DB.prepare("UPDATE jobs SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now(), id).run();
+  return json(req, { ok: true });
+}
+
+// ---------- routes: device ----------
+async function devPairStart(req, env) {
+  const b = await body(req);
+  const id = String(b.id || "");
+  const secret = String(b.secret || "");
+  if (!/^EEPROM-PROGRAMMER-[0-9A-F]{12}$/.test(id) || !/^[0-9a-f]{32,64}$/.test(secret)) return fail(req, 400, "bad_request");
+  const t = now();
+  await env.DB.prepare("DELETE FROM pair_codes WHERE device_id = ? OR expires < ?").bind(id, t).run();
+  for (let i = 0; i < 5; i++) {
+    const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000;
+    const code = String(n).padStart(6, "0");
+    try {
+      await env.DB.prepare("INSERT INTO pair_codes (code, device_id, secret_hash, fw, expires) VALUES (?, ?, ?, ?, ?)")
+        .bind(code, id, await sha256hex(secret), String(b.fw || "").slice(0, 20), t + PAIR_TTL_S).run();
+      return json(req, { code, expires: PAIR_TTL_S });
+    } catch { /* code taken, try another */ }
+  }
+  return fail(req, 503, "busy");
+}
+async function devPairCheck(req, env) {
+  const d = await devAuth(req, env);
+  if (d) return json(req, { paired: true, name: d.name });
+  const c = devCred(req);
+  const p = c && await env.DB.prepare("SELECT code FROM pair_codes WHERE device_id = ? AND expires >= ?").bind(c.id, now()).first();
+  return json(req, { paired: false, waiting: !!p });
+}
+async function devPoll(req, env, d) {
+  const t = now();
+  if (t - d.last_seen >= SEEN_EVERY)
+    await env.DB.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").bind(t, d.id).run();
+  const j = await env.DB.prepare(
+    `SELECT j.id, j.kind, j.file_id, f.name, f.size FROM jobs j JOIN files f ON f.id = j.file_id
+      WHERE j.device_id = ? AND j.status = 'pending' ORDER BY j.id LIMIT 1`).bind(d.id).first();
+  return json(req, { name: d.name, job: j ? { id: j.id, kind: j.kind, file: j.file_id, fname: j.name, size: j.size } : null });
+}
+async function devFile(req, env, d, id) {
+  const ok = await env.DB.prepare("SELECT 1 FROM jobs WHERE device_id = ? AND file_id = ? AND status = 'pending'").bind(d.id, id).first();
+  return ok ? fileBytes(req, env, id) : fail(req, 404, "not_found");
+}
+async function devJob(req, env, d, id) {
+  const b = await body(req);
+  const st = b.result === "accepted" ? "accepted" : "rejected";
+  await env.DB.prepare("UPDATE jobs SET status = ?, note = ?, updated_at = ? WHERE id = ? AND device_id = ? AND status = 'pending'")
+    .bind(st, String(b.note || "").slice(0, 80), now(), id, d.id).run();
+  return json(req, { ok: true });
+}
+async function devUpload(req, env, d, url) {
+  const data = await readBytes(req);
+  if (!data) return fail(req, 400, "bad_size");
+  const name = cleanName(url.searchParams.get("name"));
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, source, device_id, created_at) VALUES (?, ?, ?, 'device', ?, ?)")
+    .bind(name, data.length, data, d.id, now()).run();
+  return json(req, { ok: true, id: r.meta.last_row_id });
+}
+
+// ---------- router ----------
+async function route(req, env) {
+    const url = new URL(req.url);
+    const p = url.pathname.replace(/\/+$/, "");
+    const M = req.method;
+    let m;
+    {
+      if (p === "" || p === "/") return json(req, { service: "eeprom-programmer-device", ok: true });
+
+      // device side
+      if (p.startsWith("/dev/")) {
+        if (p === "/dev/pair/start" && M === "POST") return devPairStart(req, env);
+        if (p === "/dev/pair/check" && M === "GET") return devPairCheck(req, env);
+        const d = await devAuth(req, env);
+        if (!d) return fail(req, 401, "unpaired");
+        if (p === "/dev/poll" && M === "GET") return devPoll(req, env, d);
+        if (p === "/dev/unpair" && M === "POST") return unpairDevice(req, env, d.id);
+        if (p === "/dev/files" && M === "POST") return devUpload(req, env, d, url);
+        if ((m = p.match(/^\/dev\/files\/(\d+)$/)) && M === "GET") return devFile(req, env, d, Number(m[1]));
+        if ((m = p.match(/^\/dev\/jobs\/(\d+)$/)) && M === "POST") return devJob(req, env, d, Number(m[1]));
+        return fail(req, 404, "no_route");
+      }
+
+      // web side
+      if (p === "/api/register" && M === "POST") return register(req, env);
+      if (p === "/api/login" && M === "POST") return login(req, env);
+      const u = await webUser(req, env);
+      if (!u) return fail(req, 401, "login");
+      if (p === "/api/me" && M === "GET") return json(req, { user: u });
+      if (p === "/api/password" && M === "POST") return changePass(req, env, u);
+
+      if (p === "/api/devices" && M === "GET") return listDevices(req, env);
+      if (p === "/api/devices/pair" && M === "POST") return pairClaim(req, env, u);
+      if ((m = p.match(/^\/api\/devices\/([A-Z0-9-]+)$/))) {
+        if (M === "POST") return renameDevice(req, env, m[1]);
+        if (M === "DELETE") return unpairDevice(req, env, m[1]);
+      }
+
+      if (p === "/api/files" && M === "GET") return listFiles(req, env);
+      if (p === "/api/files" && M === "POST") return uploadFile(req, env, u, url);
+      if ((m = p.match(/^\/api\/files\/(\d+)$/))) {
+        if (M === "GET") return fileBytes(req, env, Number(m[1]));
+        if (M === "DELETE") return deleteFile(req, env, Number(m[1]));
+      }
+
+      if (p === "/api/jobs" && M === "GET") return listJobs(req, env);
+      if (p === "/api/jobs" && M === "POST") return createJob(req, env, u);
+      if ((m = p.match(/^\/api\/jobs\/(\d+)\/resend$/)) && M === "POST") return resendJob(req, env, Number(m[1]));
+      if ((m = p.match(/^\/api\/jobs\/(\d+)$/)) && M === "DELETE") return cancelJob(req, env, Number(m[1]));
+
+      if (p.startsWith("/api/admin/")) {
+        if (u.role !== "admin") return fail(req, 403, "admin_only");
+        if (p === "/api/admin/users" && M === "GET") return adminUsers(req, env);
+        if ((m = p.match(/^\/api\/admin\/users\/(\d+)$/))) {
+          if (M === "POST") return adminSet(req, env, u, Number(m[1]));
+          if (M === "DELETE") return adminDelete(req, env, u, Number(m[1]));
+        }
+      }
+      return fail(req, 404, "no_route");
+    }
+}
+
+export default {
+  async fetch(req, env) {
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
+    try {
+      return await route(req, env);
+    } catch (e) {
+      return fail(req, 500, "server_error: " + (e && e.message ? e.message : e));
+    }
+  },
+};

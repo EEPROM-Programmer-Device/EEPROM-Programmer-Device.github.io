@@ -1,0 +1,47 @@
+# ติดตั้ง Worker + D1 (ทำครั้งเดียว ผ่าน Cloudflare dashboard)
+
+Worker ตัวนี้**แยกจาก** `ahth-monitor` ของ AHTH Graph Generator ทั้งหมด (คนละ Worker คนละฐานข้อมูล คนละ secret)
+
+## 1. สร้างฐานข้อมูล D1
+1. dash.cloudflare.com → **Storage & Databases → D1 SQL Database → Create**
+2. ชื่อ `eeprom-programmer-db` → Create
+3. เข้าไปที่ฐานข้อมูล → แท็บ **Console** → วางข้อความทั้งหมดใน `schema.sql` → **Execute**
+   (ต้องเห็นตาราง users, devices, pair_codes, files, jobs ในแท็บ Tables)
+
+## 2. สร้าง Worker
+1. **Compute (Workers) → Workers & Pages → Create → Create Worker** (Hello World)
+2. ชื่อ **`eeprom-programmer-device`** → Deploy
+   ที่อยู่จะเป็น `https://eeprom-programmer-device.<บัญชี>.workers.dev`
+   (บัญชีเดิมของคุณคือ `apiwatkamsiri` → `https://eeprom-programmer-device.apiwatkamsiri.workers.dev`)
+3. **Edit code** → ลบโค้ดเดิมทั้งหมด → วาง `worker.js` ทั้งไฟล์ → **Deploy**
+
+## 3. ผูกฐานข้อมูล + ตั้ง secret
+Worker → **Settings → Bindings → Add → D1 database**
+- Variable name: `DB` (ตัวใหญ่ตามนี้) → Database: `eeprom-programmer-db`
+
+Worker → **Settings → Variables and Secrets → Add** (Type = **Secret**)
+| ชื่อ | ค่า |
+|---|---|
+| `SESSION_SECRET` | ข้อความสุ่มยาวๆ อย่างน้อย 32 ตัว (ห้ามใช้ซ้ำกับ Worker เดิม) |
+| `ADMIN_EMAIL` | อีเมลของแอดมิน (สมัครด้วยอีเมลนี้ = ADMIN + อนุมัติทันที) |
+
+กด **Deploy** อีกครั้งหลังตั้งค่า
+
+ทดสอบ: เปิด `https://eeprom-programmer-device.apiwatkamsiri.workers.dev/` ต้องเห็น
+`{"service":"eeprom-programmer-device","ok":true}`
+
+## 4. ผูกเว็บกับ Worker
+ถ้าชื่อ Worker หรือชื่อบัญชีต่างจากข้างบน ให้แก้ `API_URL` ใน `config.js` (root ของ repo) แล้ว commit / push
+และแก้ `CLOUD_API_URL` ใน firmware (`source/application/cloud.h`) แล้ว build ใหม่
+
+## 5. สมัครแอดมินคนแรก
+เปิดเว็บ → **Register** ด้วยอีเมลที่ตั้งเป็น `ADMIN_EMAIL` → login ได้ทันทีพร้อมแท็บ **Admin**
+คนอื่นสมัครแล้วสถานะ = รออนุมัติ → แอดมินกด Approve ในแท็บ Admin
+
+## อัปเดตโค้ดครั้งต่อไป
+Worker → Edit code → วาง `worker.js` ใหม่ → Deploy (ข้อมูลใน D1 ไม่หาย)
+ถ้า `schema.sql` มีตารางใหม่ ให้รันใน Console อีกรอบ (ใช้ `IF NOT EXISTS` รันซ้ำได้)
+
+## ขีดจำกัดของแผนฟรี (พอสำหรับเครื่องไม่กี่เครื่อง)
+- Worker: 100,000 request / วัน → เครื่อง 1 เครื่อง poll ทุก 10 s = 8,640 / วัน
+- D1: เขียน 100,000 แถว / วัน (last_seen เขียนไม่เกินทุก 30 s ต่อเครื่อง), พื้นที่ 5 GB, ไฟล์ .bin ละไม่เกิน 32 KB

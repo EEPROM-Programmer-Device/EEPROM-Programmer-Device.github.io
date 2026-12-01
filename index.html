@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>EEPROM Programmer Device</title>
+<meta name="description" content="Cloud for AHTH EEPROM programmers: pair devices, move .bin files between the web and each device.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div class="bgfx" aria-hidden="true"></div>
+
+<!-- ============ sign in / register ============ -->
+<main id="auth" class="auth" hidden>
+  <div class="auth-head">
+    <span class="eyebrow">AHTH · ESP32-S3</span>
+    <h1>EEPROM Programmer Device</h1>
+    <p class="muted">Pair programmers, send .bin files to them and collect the ones they read.</p>
+  </div>
+  <section class="panel auth-card">
+    <div class="seg" role="tablist">
+      <button type="button" data-auth="login" class="on" role="tab">Sign in</button>
+      <button type="button" data-auth="register" role="tab">Register</button>
+    </div>
+    <form id="f-login" class="form">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">Sign in</button>
+    </form>
+    <form id="f-register" class="form" hidden>
+      <label>Name<input name="name" autocomplete="name" maxlength="60" required></label>
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password <span class="hint">at least 8 characters</span><input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn primary" type="submit">Create account</button>
+      <p class="hint">A new account can sign in after an admin approves it.</p>
+    </form>
+    <p id="auth-msg" class="msg" role="status"></p>
+  </section>
+  <footer class="foot">Developed by Apiwat Kamsiri</footer>
+</main>
+
+<!-- ============ app ============ -->
+<div id="app" hidden>
+  <header class="top">
+    <div class="top-in">
+      <a class="brand" href="#devices"><span class="dot"></span>EEPROM Programmer</a>
+      <nav class="tabs">
+        <a href="#devices" data-view="devices">Devices</a>
+        <a href="#files" data-view="files">Files</a>
+        <a href="#admin" data-view="admin" id="nav-admin" hidden>Admin</a>
+      </nav>
+      <div class="me">
+        <span id="me-name" class="me-name"></span>
+        <button class="btn ghost sm" id="btn-pass" type="button">Password</button>
+        <button class="btn ghost sm" id="btn-out" type="button">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- devices -->
+    <section id="v-devices" class="view" hidden>
+      <div class="vhead">
+        <h2>Devices</h2>
+        <p class="muted">Every programmer has its own ID: <code>EEPROM-PROGRAMMER-&lt;MAC&gt;</code>. It checks for work every 10 s while on WiFi.</p>
+      </div>
+      <form id="f-pair" class="panel pair">
+        <div class="pair-txt">
+          <h3>Pair a device</h3>
+          <p class="muted">On the device: <b>Setting → Cloud → Pair</b>, then type the 6-digit code it shows.</p>
+        </div>
+        <div class="pair-in">
+          <input name="code" class="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="off" required aria-label="Pairing code">
+          <button class="btn primary" type="submit">Pair</button>
+        </div>
+        <p id="pair-msg" class="msg" role="status"></p>
+      </form>
+      <div id="dev-list" class="cards"></div>
+    </section>
+
+    <!-- files -->
+    <section id="v-files" class="view" hidden>
+      <div class="vhead">
+        <h2>Files</h2>
+        <p class="muted">Raw EEPROM images (.bin, up to 32 KB). A file sent to a device waits until someone accepts it on the device.</p>
+      </div>
+      <form id="f-upload" class="panel upload">
+        <label class="drop">
+          <input id="up-file" type="file" accept=".bin,application/octet-stream">
+          <span id="up-label">Choose a .bin file</span>
+        </label>
+        <button class="btn primary" type="submit">Upload</button>
+        <p id="up-msg" class="msg" role="status"></p>
+      </form>
+      <div class="panel table-wrap">
+        <table class="tbl">
+          <thead><tr><th>Name</th><th class="num">Size</th><th>From</th><th>Added</th><th class="act"></th></tr></thead>
+          <tbody id="file-rows"></tbody>
+        </table>
+      </div>
+      <h3 class="sub">Sent to devices</h3>
+      <div class="panel table-wrap">
+        <table class="tbl">
+          <thead><tr><th>File</th><th>Device</th><th>Status</th><th>Updated</th><th class="act"></th></tr></thead>
+          <tbody id="job-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- admin -->
+    <section id="v-admin" class="view" hidden>
+      <div class="vhead">
+        <h2>Users</h2>
+        <p class="muted">Approved users can pair devices and send files. Admins also manage this list.</p>
+      </div>
+      <div class="panel table-wrap">
+        <table class="tbl">
+          <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Role</th><th>Registered</th><th class="act"></th></tr></thead>
+          <tbody id="user-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- confirm / form dialog -->
+<dialog id="dlg" class="panel dlg">
+  <form method="dialog" id="dlg-form">
+    <h3 id="dlg-title"></h3>
+    <div id="dlg-body"></div>
+    <div class="dlg-btns">
+      <!-- OK first = default for Enter key; CSS shows it on the right -->
+      <button class="btn primary" id="dlg-ok" value="ok" type="submit">OK</button>
+      <button class="btn ghost" value="cancel" type="submit" formnovalidate>Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="config.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
