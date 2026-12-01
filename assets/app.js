@@ -5,6 +5,14 @@ const API = String((window.EPD_CONFIG && window.EPD_CONFIG.API_URL) || "").repla
 const K_TOKEN = "epd_token", K_USER = "epd_user";     // own keys: never shared with other sites' storage
 const REFRESH_MS = 10000;
 const FILE_MAX = 32768;
+// same list and order as kPresets[] in the firmware (eeprom.c) and PRESETS in worker.js: [name, kbit, SUM address (0 = none)]
+const PRESETS = [
+  ["16k 16A", 16, 0x16A], ["32k 16A", 32, 0x16A], ["16k 2E2", 16, 0x2E2], ["32k 2E2", 32, 0x2E2],
+  ["32k 362", 32, 0x362], ["32k 3FE", 32, 0x3FE], ["64k 4FE", 64, 0x4FE],
+  ["8k", 8, 0], ["16k", 16, 0], ["32k", 32, 0], ["64k", 64, 0], ["128k", 128, 0], ["256k", 256, 0],
+];
+const presetOf = (name) => PRESETS.find((p) => p[0] === name);
+const hex = (n, w) => n.toString(16).toUpperCase().padStart(w, "0");
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -54,6 +62,8 @@ const ERR = {
   cannot_resend: "Cannot send again (file or device is gone).",
   not_yourself: "You cannot change your own account here.",
   admin_only: "Admins only.",
+  no_preset: "This file has no preset yet. Open it in Edit, pick the preset and save it first.",
+  not_found: "File not found (deleted?).",
 };
 const errText = (e) => ERR[e.code] || (e.code ? "Error: " + e.code : String(e));
 
@@ -178,12 +188,15 @@ function showApp() {
 function route() {
   if (!token) return showAuth();
   let v = (location.hash || "#devices").slice(1);
-  if (!["devices", "files", "admin"].includes(v) || (v === "admin" && me.role !== "admin")) v = "devices";
+  const em = v.match(/^edit-(\d+)$/);
+  if (em) v = "edit";
+  else if (!["devices", "files", "admin"].includes(v) || (v === "admin" && me.role !== "admin")) v = "devices";
   view = v;
   document.querySelectorAll(".view").forEach((s) => (s.hidden = s.id !== "v-" + v));
-  document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.view === v));
-  refresh();
+  document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "edit" ? "files" : v)));
   stopTimer();
+  if (em) { openEditor(Number(em[1])); return; }        // editor: no auto refresh (it would reset typing)
+  refresh();
   if (v !== "admin") timer = setInterval(() => { if (!document.hidden && !$("#dlg").open) refresh(); }, REFRESH_MS);
 }
 function stopTimer() { clearInterval(timer); timer = 0; }
@@ -191,6 +204,7 @@ window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && token && !$("#app").hidden) refresh(); });
 
 async function refresh() {
+  if (view === "edit") return;
   try {
     if (view === "devices") await loadDevices();
     else if (view === "files") await loadFiles();
@@ -275,20 +289,21 @@ async function loadFiles() {
     <tr>
       <td class="name">${esc(f.name)}</td>
       <td class="num">${esc(size(f.size))}</td>
+      <td class="nowrap"><span class="small">${esc(f.preset || "-")}</span></td>
       <td>${f.source === "device"
         ? `<span class="pill cyan">device</span> <span class="small">${esc(f.device_name || f.device_id)}</span>`
         : `<span class="pill violet">web</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
       <td class="small">${esc(when(f.created_at))}</td>
       <td class="act">
-        <button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button><button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>
+        <a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button><button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>
       </td>
-    </tr>`).join("") : `<tr><td colspan="5" class="empty">No files yet. Upload a .bin, or save one from a device (File page → Upload).</td></tr>`;
+    </tr>`).join("") : `<tr><td colspan="6" class="empty">No files yet. Upload a .bin, or save one from a device (File page → Upload).</td></tr>`;
 
   $("#job-rows").innerHTML = jobs.length ? jobs.map((j) => {
     const [c, t] = JOB[j.status] || ["grey", j.status];
     const again = j.status === "rejected" || j.status === "cancelled";
     return `<tr>
-      <td class="name">${esc(j.file_name || "(deleted file)")}</td>
+      <td class="name">${esc(j.file_name || "(deleted file)")}${j.kind === "master" ? ' <span class="pill violet">as Master</span>' : ""}</td>
       <td>${esc(j.device_name || j.device_id)}</td>
       <td><span class="pill ${c}">${esc(t)}</span>${j.note ? ` <span class="small">${esc(j.note)}</span>` : ""}</td>
       <td class="small">${esc(ago(j.updated_at))}</td>
@@ -330,15 +345,7 @@ $("#file-rows").addEventListener("click", async (ev) => {
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     } catch (e) { toast(errText(e), true); }
   } else if (b.dataset.send) {
-    if (!devices.length) return toast("Pair a device first (Devices page).", true);
-    const opts = devices.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
-    ask("Send to device", `<p><span class="mono">${esc(f.name)}</span> · ${esc(size(f.size))}</p>
-      <label class="form">Device<select name="dev">${opts}</select></label>
-      <p class="muted">The device asks before saving. If it is rejected, use “Send again”.</p><p id="dlg-msg" class="msg"></p>`,
-      { ok: "Send", onOk: async (fm) => {
-        try { await api("/api/jobs", { method: "POST", json: { device_id: fm.dev.value, file_id: f.id } }); toast("Sent. Waiting for the device to accept."); refresh(); return ""; }
-        catch (e) { return errText(e); }
-      } });
+    sendDialog(f);
   } else {
     const yes = await ask("Delete file?", `<p><span class="mono">${esc(f.name)}</span></p><p class="muted">This cannot be undone. Sends still waiting for this file are cancelled.</p>`, { ok: "Delete", danger: true });
     if (!yes) return;
@@ -346,6 +353,25 @@ $("#file-rows").addEventListener("click", async (ev) => {
     catch (e) { toast(errText(e), true); }
   }
 });
+
+/* send a file to a device: as Master (W3: device switches to the file's preset, loads it as M and also saves it) or just as a file */
+function sendDialog(f, title = "Send to device") {
+  if (!devices.length) { toast("Pair a device first (Devices page).", true); return Promise.resolve(false); }
+  const opts = devices.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
+  const kinds = (f.preset ? `<option value="master">As Master (M) on the EEPROM page · ${esc(f.preset)}</option>` : "") +
+    `<option value="file">Only save the file on the device</option>`;
+  return ask(title, `<p><span class="mono">${esc(f.name)}</span> · ${esc(size(f.size))}</p>
+    <label class="form">Device<select name="dev">${opts}</select></label>
+    <label class="form">Send as<select name="kind">${kinds}</select></label>
+    ${f.preset ? "" : `<p class="hint">No preset on this file, so it cannot go as Master. Edit → pick the preset → save.</p>`}
+    <p class="muted">The device asks before taking it. If it is rejected, use “Send again”.</p><p id="dlg-msg" class="msg"></p>`,
+    { ok: "Send", onOk: async (fm) => {
+      try {
+        await api("/api/jobs", { method: "POST", json: { device_id: fm.dev.value, file_id: f.id, kind: fm.kind.value } });
+        toast("Sent. Waiting for the device to accept."); if (view === "files") refresh(); return "";
+      } catch (e) { return errText(e); }
+    } });
+}
 
 $("#job-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button");
@@ -356,6 +382,225 @@ $("#job-rows").addEventListener("click", async (ev) => {
     refresh();
   } catch (e) { toast(errText(e), true); }
 });
+
+// ---------- EEPROM editor (W3) ----------
+// Rows: Address | Hex | Dec | New. Only the New column is typed by the user; SUM is never fixed automatically,
+// the SUM panel only shows stored vs calculated and jumps to the SUM bytes.
+const RH = 34;                                   // row height (px), same as .er in CSS
+let ed = null;                                   // { id, name, size, preset, filePreset, orig, cur, chg:Set, list, hit }
+
+function edSumInfo() {
+  const p = presetOf(ed.preset);
+  const sa = p ? p[2] : 0;
+  if (!sa || sa + 1 >= ed.cur.length) return null;
+  let t = 0;
+  for (let i = 0; i < sa; i++) t += ed.cur[i];
+  const calc = (0xFFFF - t) & 0xFFFF;
+  const stored = (ed.cur[sa] << 8) | ed.cur[sa + 1];
+  return { sa, calc, stored, ok: calc === stored };
+}
+
+function edRenderSum() {
+  const el = $("#ed-sum"), s = edSumInfo();
+  if (!s) { el.className = "panel ed-sum"; el.innerHTML = `<span class="grow muted">Preset ${esc(ed.preset || "-")} has no checksum.</span>`; return; }
+  el.className = "panel ed-sum " + (s.ok ? "ok" : "bad");
+  el.innerHTML = s.ok
+    ? `<span class="grow">SUM @${hex(s.sa, 3)}: stored <span class="sv">${hex(s.stored, 4)}</span> · calc <span class="sv">${hex(s.calc, 4)}</span> <span class="pill green">match</span></span>
+       <button class="btn sm" data-jump="sum" type="button">Go to SUM</button>`
+    : `<span class="grow"><b>Checksum does not match.</b> Stored <span class="sv">${hex(s.stored, 4)}</span> · calculated <span class="sv">${hex(s.calc, 4)}</span>.
+       It is not fixed for you: set <span class="sv">0x${hex(s.sa, 3)}</span> (high byte) and <span class="sv">0x${hex(s.sa + 1, 3)}</span> (low byte) yourself.
+       The device will not WRITE a Master with a wrong SUM.</span>
+       <button class="btn sm primary" data-jump="sum" type="button">Go to SUM</button>`;
+}
+
+function edRenderCount() {
+  const n = ed.chg.size;
+  $("#ed-count").textContent = (n ? `${n} byte${n > 1 ? "s" : ""} changed` : "No changes") +
+    (ed.preset !== ed.filePreset ? ` · preset set to ${ed.preset}` : "");
+  $("#ed-undo").disabled = !n;
+  $("#ed-save").disabled = !n && ed.preset === ed.filePreset;   // a new preset alone is also worth saving
+}
+
+function edList() {                                 // addresses shown: all, or only changed ones
+  ed.list = $("#ed-only").checked ? [...ed.chg].sort((a, b) => a - b) : null;
+  $("#ed-space").style.height = edCount() * RH + "px";
+}
+const edCount = () => (ed.list ? ed.list.length : ed.cur.length);
+const edAddr = (i) => (ed.list ? ed.list[i] : i);
+
+function edRowHtml(a) {
+  const p = presetOf(ed.preset), sa = p ? p[2] : 0;
+  const o = ed.orig[a], c = ed.cur[a], chg = o !== c;
+  const cls = "er" + (chg ? " chg" : "") + (sa && (a === sa || a === sa + 1) ? " sum" : "") + (a === ed.hit ? " hit" : "");
+  return `<div class="${cls}" data-a="${a}"><span class="a">0x${hex(a, 4)}</span><span class="h">${hex(o, 2)}</span><span>${o}</span>` +
+    `<span><input value="${chg ? hex(c, 2) : ""}" placeholder="--" maxlength="2" spellcheck="false" autocomplete="off" aria-label="New value at 0x${hex(a, 4)}">` +
+    `<span class="nd">${chg ? "= " + c : ""}</span></span></div>`;
+}
+
+function edRender() {
+  const sc = $("#ed-scroll");
+  const first = Math.max(0, Math.floor(sc.scrollTop / RH) - 5);
+  const last = Math.min(edCount(), first + Math.ceil(sc.clientHeight / RH) + 12);
+  let h = "";
+  for (let i = first; i < last; i++) h += edRowHtml(edAddr(i));
+  const rows = $("#ed-rows");
+  rows.style.top = first * RH + "px";
+  rows.innerHTML = h || `<div class="empty">${ed.list ? "No changed bytes." : ""}</div>`;
+}
+
+function edGoto(a, focus = false) {                 // scroll so address a is in view (switches off "changed only" if needed)
+  if (a < 0 || a >= ed.cur.length) return;
+  if (ed.list && !ed.list.includes(a)) { $("#ed-only").checked = false; edList(); }
+  const i = ed.list ? ed.list.indexOf(a) : a;
+  ed.hit = a;
+  const sc = $("#ed-scroll");
+  sc.scrollTop = Math.max(0, i * RH - sc.clientHeight / 3);
+  edRender();
+  if (focus) { const inp = $(`#ed-rows [data-a="${a}"] input`); if (inp) inp.focus({ preventScroll: true }); }
+}
+
+function edPresetOptions() {
+  $("#ed-preset").innerHTML = PRESETS.map((p) => {
+    const fit = p[1] * 128 === ed.size;
+    return `<option value="${esc(p[0])}"${fit ? "" : " disabled"}${p[0] === ed.preset ? " selected" : ""}>` +
+      `${esc(p[0])} · ${p[1] * 128} B${p[2] ? " · SUM @" + hex(p[2], 3) : " · no SUM"}${fit ? "" : " (size differs)"}</option>`;
+  }).join("");
+}
+
+async function openEditor(id) {
+  if (ed && ed.id === id) { edRender(); return; }    // back to the same file: keep the edits
+  if (ed && ed.chg.size && !(await ask("Discard changes?", `<p>${ed.chg.size} changed byte(s) in <span class="mono">${esc(ed.name)}</span> are not saved.</p>`, { ok: "Discard", danger: true }))) {
+    location.hash = "#edit-" + ed.id; return;
+  }
+  ed = null;
+  $("#ed-name").textContent = "Loading…"; $("#ed-meta").textContent = ""; $("#ed-rows").innerHTML = "";
+  $("#ed-sum").innerHTML = ""; $("#ed-sum").className = "panel ed-sum"; $("#ed-space").style.height = "0";
+  $("#ed-save").disabled = true; $("#ed-undo").disabled = true; $("#ed-count").textContent = "";
+  try {
+    const [fr, bin] = await Promise.all([api("/api/files"), api("/api/files/" + id, { blob: true })]);
+    if (!bin.blob) throw new ApiError(404, "not_found");
+    files = fr.files;
+    const f = files.find((x) => x.id === id);
+    if (!f) throw new ApiError(404, "not_found");
+    const data = new Uint8Array(await bin.blob.arrayBuffer());
+    const fit = PRESETS.filter((p) => p[1] * 128 === data.length);
+    const preset = f.preset || (fit.find((p) => !p[2]) || fit[0] || [""])[0];   // unknown: the no-SUM size first
+    ed = { id, name: f.name, size: data.length, preset, filePreset: f.preset, orig: data, cur: data.slice(), chg: new Set(), list: null, hit: -1 };
+    $("#ed-name").textContent = f.name;
+    $("#ed-meta").innerHTML = `${esc(size(f.size))} · from ${f.source === "device" ? "device " + esc(f.device_name || f.device_id) : "web " + esc(f.user_name || "")}` +
+      ` · ${esc(when(f.created_at))}` +
+      (f.preset ? "" : fit.length ? ' · <span style="color:var(--amber)">preset not known: check the Preset box</span>'
+                                  : ' · <span style="color:var(--red)">size does not match any preset</span>');
+    edPresetOptions();
+    $("#ed-only").checked = false;
+    $("#ed-scroll").scrollTop = 0;
+    edList(); edRender(); edRenderSum(); edRenderCount();
+  } catch (e) {
+    $("#ed-name").textContent = "Cannot open this file";
+    $("#ed-meta").textContent = errText(e);
+  }
+}
+
+$("#ed-scroll").addEventListener("scroll", () => { if (ed) edRender(); });
+$("#ed-only").addEventListener("change", () => { if (!ed) return; edList(); $("#ed-scroll").scrollTop = 0; edRender(); });
+$("#ed-preset").addEventListener("change", (ev) => { if (!ed) return; ed.preset = ev.target.value; edRender(); edRenderSum(); edRenderCount(); });
+
+$("#ed-rows").addEventListener("input", (ev) => {
+  const inp = ev.target;
+  if (!ed || inp.tagName !== "INPUT") return;
+  const row = inp.closest(".er"), a = Number(row.dataset.a);
+  const v = inp.value.trim();
+  if (v === "") ed.cur[a] = ed.orig[a];
+  else if (/^[0-9a-f]{1,2}$/i.test(v)) ed.cur[a] = parseInt(v, 16);
+  else { inp.classList.add("bad"); return; }
+  inp.classList.remove("bad");
+  const chg = ed.cur[a] !== ed.orig[a];
+  if (chg) ed.chg.add(a); else ed.chg.delete(a);
+  row.classList.toggle("chg", chg);
+  row.querySelector(".nd").textContent = chg ? "= " + ed.cur[a] : "";
+  edRenderSum(); edRenderCount();
+});
+$("#ed-rows").addEventListener("keydown", (ev) => {      // Enter / arrows: next / previous address
+  if (!ed || ev.target.tagName !== "INPUT") return;
+  const k = ev.key;
+  if (k !== "Enter" && k !== "ArrowDown" && k !== "ArrowUp") return;
+  ev.preventDefault();
+  const a = Number(ev.target.closest(".er").dataset.a);
+  const i = (ed.list ? ed.list.indexOf(a) : a) + (k === "ArrowUp" || (k === "Enter" && ev.shiftKey) ? -1 : 1);
+  if (i >= 0 && i < edCount()) edGoto(edAddr(i), true);
+});
+
+function edJump(what) {
+  if (!ed) return;
+  if (what === "first") edGoto(0);
+  else if (what === "end") edGoto(ed.cur.length - 1);
+  else if (what === "sum") { const s = edSumInfo(); if (s) edGoto(s.sa, true); else toast("This preset has no checksum."); }
+  else if (what === "next") {
+    const c = [...ed.chg].sort((x, y) => x - y);
+    if (!c.length) { toast("No changes yet."); return; }
+    edGoto(c.find((x) => x > ed.hit) ?? c[0], true);
+  }
+}
+document.querySelectorAll(".ed-jump [data-jump]").forEach((b) => b.addEventListener("click", () => edJump(b.dataset.jump)));
+$("#ed-sum").addEventListener("click", (ev) => { const b = ev.target.closest("[data-jump]"); if (b) edJump(b.dataset.jump); });
+$("#ed-go").addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter" || !ed) return;
+  ev.preventDefault();
+  const a = parseInt(ev.target.value.trim().replace(/^0x/i, ""), 16);
+  if (Number.isNaN(a) || a < 0 || a >= ed.cur.length) { toast(`Address 0 – ${hex(ed.cur.length - 1, 4)}`, true); return; }
+  edGoto(a, true);
+});
+
+$("#ed-undo").addEventListener("click", async () => {
+  if (!ed || !(await ask("Undo all changes?", `<p>${ed.chg.size} changed byte(s) go back to the original values.</p>`, { ok: "Undo all", danger: true }))) return;
+  ed.cur = ed.orig.slice(); ed.chg.clear();
+  edList(); edRender(); edRenderSum(); edRenderCount();
+});
+
+/* new name: keeps the original, adds _edN before the "_<preset>.bin" ending (the device hides that ending on screen) */
+function edNewName() {
+  const pre = ed.preset ? "_" + ed.preset.replace(" ", "_") : "";
+  let base = ed.name.replace(/\.bin$/i, "");
+  if (pre && base.toLowerCase().endsWith(pre.toLowerCase())) base = base.slice(0, -pre.length);
+  base = base.replace(/_ed\d+$/i, "");
+  const taken = new Set(files.map((f) => f.name.toLowerCase()));
+  for (let n = 1; n < 1000; n++) {
+    const nm = `${base}_ed${n}${pre}.bin`;
+    if (!taken.has(nm.toLowerCase())) return nm;
+  }
+  return `${base}_ed${Date.now() % 100000}${pre}.bin`;
+}
+
+$("#ed-save").addEventListener("click", async () => {
+  if (!ed) return;
+  const s = edSumInfo();
+  let saved = null;
+  const ok = await ask("Save as new file", `
+    <label class="form">File name<input name="nm" class="mono" value="${esc(edNewName())}" maxlength="47" required></label>
+    <p class="muted">${ed.chg.size} changed byte(s) · preset <b>${esc(ed.preset || "-")}</b>. The original file stays as it is.</p>
+    ${s && !s.ok ? `<p class="msg err">Checksum does not match (stored ${hex(s.stored, 4)}, calc ${hex(s.calc, 4)}). You can save it, but the device will not WRITE it.</p>` : ""}
+    <p id="dlg-msg" class="msg"></p>`,
+    { ok: "Save", onOk: async (fm) => {
+      try {
+        saved = await api(`/api/files?name=${encodeURIComponent(fm.nm.value)}&preset=${encodeURIComponent(ed.preset)}`, { method: "POST", raw: ed.cur });
+        return "";
+      } catch (e) { return errText(e); }
+    } });
+  if (!ok || !saved) return;
+  // the editor now works on the new file (changes count from here on)
+  const old = ed.name;
+  ed.id = saved.id; ed.name = saved.name; ed.filePreset = saved.preset; ed.orig = ed.cur.slice(); ed.chg.clear();
+  history.replaceState(null, "", "#edit-" + saved.id);
+  $("#ed-name").textContent = saved.name;
+  $("#ed-meta").textContent = `${size(ed.size)} · saved from ${old}`;
+  edList(); edRender(); edRenderSum(); edRenderCount();
+  try { [devices, files] = await Promise.all([api("/api/devices").then((r) => r.devices), api("/api/files").then((r) => r.files)]); } catch { /* keep old lists */ }
+  const f = files.find((x) => x.id === saved.id) || { id: saved.id, name: saved.name, size: ed.size, preset: saved.preset };
+  if (devices.length) sendDialog(f, "Saved. Send it to a device?");
+  else toast("Saved as " + saved.name);
+});
+
+window.addEventListener("beforeunload", (ev) => { if (ed && ed.chg.size) { ev.preventDefault(); ev.returnValue = ""; } });
 
 // ---------- admin ----------
 let users = [];

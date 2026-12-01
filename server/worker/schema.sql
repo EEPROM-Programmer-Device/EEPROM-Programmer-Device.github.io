@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS files (
   name       TEXT    NOT NULL,
   size       INTEGER NOT NULL,
   data       BLOB    NOT NULL,
+  preset     TEXT    NOT NULL DEFAULT '',      -- W3: EEPROM preset e.g. "16k 16A" ('' = unknown)
   source     TEXT    NOT NULL,                 -- web | device
   device_id  TEXT,
   user_id    INTEGER,
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE TABLE IF NOT EXISTS jobs (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   device_id  TEXT    NOT NULL,
-  kind       TEXT    NOT NULL,                 -- file (web -> device)
+  kind       TEXT    NOT NULL,                 -- file (save on device) | master (W3: load as Master + save)
   file_id    INTEGER NOT NULL,
   status     TEXT    NOT NULL,                 -- pending | accepted | rejected | cancelled
   note       TEXT    NOT NULL DEFAULT '',      -- e.g. saved as [SD] x.bin

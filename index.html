@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>EEPROM Programmer Device</title>
 <meta name="description" content="Cloud for AHTH EEPROM programmers: pair devices, move .bin files between the web and each device.">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<meta name="theme-color" content="#05070b">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="assets/app.css">
@@ -15,6 +17,7 @@
 <!-- ============ sign in / register ============ -->
 <main id="auth" class="auth" hidden>
   <div class="auth-head">
+    <img class="mark lg" src="assets/favicon.svg" alt="" width="56" height="56">
     <span class="eyebrow">AHTH · ESP32-S3</span>
     <h1>EEPROM Programmer Device</h1>
     <p class="muted">Pair programmers, send .bin files to them and collect the ones they read.</p>
@@ -45,7 +48,7 @@
 <div id="app" hidden>
   <header class="top">
     <div class="top-in">
-      <a class="brand" href="#devices"><span class="dot"></span>EEPROM Programmer</a>
+      <a class="brand" href="#devices"><img class="mark" src="assets/favicon.svg" alt="" width="26" height="26">EEPROM Programmer</a>
       <nav class="tabs">
         <a href="#devices" data-view="devices">Devices</a>
         <a href="#files" data-view="files">Files</a>
@@ -96,7 +99,7 @@
       </form>
       <div class="panel table-wrap">
         <table class="tbl">
-          <thead><tr><th>Name</th><th class="num">Size</th><th>From</th><th>Added</th><th class="act"></th></tr></thead>
+          <thead><tr><th>Name</th><th class="num">Size</th><th>Preset</th><th>From</th><th>Added</th><th class="act"></th></tr></thead>
           <tbody id="file-rows"></tbody>
         </table>
       </div>
@@ -106,6 +109,36 @@
           <thead><tr><th>File</th><th>Device</th><th>Status</th><th>Updated</th><th class="act"></th></tr></thead>
           <tbody id="job-rows"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- EEPROM editor (W3): #edit-<file id> -->
+    <section id="v-edit" class="view" hidden>
+      <div class="vhead">
+        <a href="#files" class="back">← Files</a>
+        <h2 id="ed-name" class="ed-name">Loading…</h2>
+        <p id="ed-meta" class="muted"></p>
+      </div>
+      <div class="panel ed-bar">
+        <label>Preset (size · SUM address)<select id="ed-preset"></select></label>
+        <label>Go to address (hex)<input id="ed-go" class="mono" placeholder="16A" autocomplete="off" spellcheck="false"></label>
+        <div class="ed-jump">
+          <button class="btn sm" data-jump="first" type="button">First</button>
+          <button class="btn sm" data-jump="sum" type="button">SUM</button>
+          <button class="btn sm" data-jump="end" type="button">End</button>
+          <button class="btn sm" data-jump="next" type="button">Next change</button>
+        </div>
+        <label class="chk"><input id="ed-only" type="checkbox"> Changed only</label>
+      </div>
+      <div id="ed-sum" class="panel ed-sum" role="status"></div>
+      <div class="panel ed-table">
+        <div class="er eh"><span>Address</span><span>Hex</span><span>Dec</span><span>New (hex)</span></div>
+        <div id="ed-scroll" class="ed-scroll"><div id="ed-space"><div id="ed-rows"></div></div></div>
+      </div>
+      <div class="panel ed-foot">
+        <span id="ed-count" class="muted">No changes</span>
+        <button id="ed-undo" class="btn" type="button" disabled>Undo all</button>
+        <button id="ed-save" class="btn primary" type="button" disabled>Save as new file</button>
       </div>
     </section>
 

@@ -6,7 +6,9 @@ Worker ตัวนี้**แยกจาก** `ahth-monitor` ของ AHTH Gr
 1. dash.cloudflare.com → **Storage & Databases → D1 SQL Database → Create**
 2. ชื่อ `eeprom-programmer-db` → Create
 3. เข้าไปที่ฐานข้อมูล → แท็บ **Console** → วางข้อความทั้งหมดใน `schema.sql` → **Execute**
-   (ต้องเห็นตาราง users, devices, pair_codes, files, jobs ในแท็บ Tables)
+   เช็คตาราง: พิมพ์ `SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;` ใน Console → Execute
+   (หรือปุ่ม **Explore Data** มุมขวาบน) ต้องเห็น users, devices, pair_codes, files, jobs
+   ถ้าเว็บขึ้น `no such table: users` = ยังไม่ได้รันข้อนี้ หรือ binding `DB` ชี้ผิดฐานข้อมูล
 
 ## 2. สร้าง Worker
 1. **Compute (Workers) → Workers & Pages → Create → Create Worker** (Hello World)
@@ -37,6 +39,10 @@ Worker → **Settings → Variables and Secrets → Add** (Type = **Secret**)
 ## 5. สมัครแอดมินคนแรก
 เปิดเว็บ → **Register** ด้วยอีเมลที่ตั้งเป็น `ADMIN_EMAIL` → login ได้ทันทีพร้อมแท็บ **Admin**
 คนอื่นสมัครแล้วสถานะ = รออนุมัติ → แอดมินกด Approve ในแท็บ Admin
+
+## อัปเดตเป็น W3 (หน้าแก้ EEPROM + ส่งเป็น Master)
+Worker → Edit code → วาง `worker.js` ใหม่ → Deploy เท่านั้น
+ไม่ต้องรัน `schema.sql` ซ้ำ: Worker เพิ่มคอลัมน์ `files.preset` ให้เองตอนใช้งานครั้งแรก
 
 ## อัปเดตโค้ดครั้งต่อไป
 Worker → Edit code → วาง `worker.js` ใหม่ → Deploy (ข้อมูลใน D1 ไม่หาย)

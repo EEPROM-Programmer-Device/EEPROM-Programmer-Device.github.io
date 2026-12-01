@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#36f1a0"/>
+      <stop offset="1" stop-color="#38d6ff"/>
+    </linearGradient>
+  </defs>
+  <!-- tile -->
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="#0b1220" stroke="#1f2b40" stroke-width="2"/>
+  <!-- 8 pins (24Cxx, 4 per side) -->
+  <g fill="#8696ac">
+    <rect x="10" y="18" width="9" height="4" rx="1.5"/>
+    <rect x="10" y="26" width="9" height="4" rx="1.5"/>
+    <rect x="10" y="34" width="9" height="4" rx="1.5"/>
+    <rect x="10" y="42" width="9" height="4" rx="1.5"/>
+    <rect x="45" y="18" width="9" height="4" rx="1.5"/>
+    <rect x="45" y="26" width="9" height="4" rx="1.5"/>
+    <rect x="45" y="34" width="9" height="4" rx="1.5"/>
+    <rect x="45" y="42" width="9" height="4" rx="1.5"/>
+  </g>
+  <!-- chip body + notch + pin-1 dot -->
+  <rect x="18" y="12" width="28" height="40" rx="5" fill="url(#g)"/>
+  <circle cx="32" cy="12" r="5" fill="#0b1220"/>
+  <circle cx="24" cy="19.5" r="2.4" fill="#04110b"/>
+  <!-- data bits: 1 0 1 -->
+  <g fill="#04110b">
+    <rect x="23" y="30" width="3" height="12" rx="1"/>
+    <rect x="29" y="30" width="6" height="12" rx="3" fill="none" stroke="#04110b" stroke-width="2.6"/>
+    <rect x="38" y="30" width="3" height="12" rx="1"/>
+  </g>
+</svg>

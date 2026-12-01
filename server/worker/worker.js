@@ -13,9 +13,11 @@
 //   GET  /api/devices                             POST /dev/jobs/:id {result: accepted|rejected, note}
 //   POST /api/devices/pair {code}                 POST /dev/files?name=x.bin  (body = bytes)
 //   POST /api/devices/:id {name}                  POST /dev/unpair
+//                                                 (POST /dev/files also takes &preset=)
 //   DELETE /api/devices/:id
-//   GET  /api/files   POST /api/files?name=x.bin (bytes)   GET/DELETE /api/files/:id
-//   GET  /api/jobs    POST /api/jobs {device_id,file_id}    POST /api/jobs/:id/resend   DELETE /api/jobs/:id
+//   GET  /api/files   POST /api/files?name=x.bin&preset=16k%2016A (bytes)   GET/DELETE /api/files/:id
+//   GET  /api/jobs    POST /api/jobs {device_id,file_id,kind: file|master}  POST /api/jobs/:id/resend   DELETE /api/jobs/:id
+//   (W3) files.preset = EEPROM preset name ("16k 16A"); job kind "master" = device loads it as Master (M) on its EEPROM page
 //   GET  /api/admin/users   POST /api/admin/users/:id {status?, role?}   DELETE /api/admin/users/:id
 
 const ALLOWED_ORIGINS = [
@@ -29,6 +31,13 @@ const ONLINE_S   = 40;              // device polls every 10 s; seen within 40 s
 const SEEN_EVERY = 30;              // write last_seen at most every 30 s (saves D1 writes)
 const FILE_MAX   = 32768;           // largest EEPROM = 256 kbit = 32 KB
 const PBKDF2_IT  = 100000;          // Workers allow up to 100000
+
+// same list and order as kPresets[] in the firmware (eeprom.c); sum = checksum address, 0 = no checksum
+const PRESETS = [
+  ["16k 16A", 16, 0x16A], ["32k 16A", 32, 0x16A], ["16k 2E2", 16, 0x2E2], ["32k 2E2", 32, 0x2E2],
+  ["32k 362", 32, 0x362], ["32k 3FE", 32, 0x3FE], ["64k 4FE", 64, 0x4FE],
+  ["8k", 8, 0], ["16k", 16, 0], ["32k", 32, 0], ["64k", 64, 0], ["128k", 128, 0], ["256k", 256, 0],
+];
 
 const now = () => Math.floor(Date.now() / 1000);
 const enc = new TextEncoder();
@@ -79,6 +88,27 @@ function cleanName(n) {                     // file names: letters, digits, _ - 
   n = n.toLowerCase().endsWith(".bin") ? n.slice(0, -4) + ".bin" : n.slice(0, 43) + ".bin";   // device lists *.bin only
   return n;
 }
+/* preset for a file: the one asked for (if valid and the size fits), else guessed from a "_16k_16A.bin" name ending,
+   else "" (web editor then picks one by size) */
+function presetFor(asked, name, size) {
+  const fits = (p) => p && p[1] * 128 === size;
+  const a = PRESETS.find((p) => p[0] === String(asked || ""));
+  if (fits(a)) return a[0];
+  const low = String(name || "").toLowerCase();
+  const g = [...PRESETS].sort((x, y) => y[0].length - x[0].length)       // "16k 16A" before "16k"
+    .find((p) => fits(p) && low.endsWith("_" + p[0].replace(" ", "_").toLowerCase() + ".bin"));
+  return g ? g[0] : "";
+}
+
+// W3 added files.preset: add the column on first use (no need to rerun schema.sql on an existing database)
+let schemaOk = false;
+async function ensureSchema(env) {
+  if (schemaOk) return;
+  try { await env.DB.prepare("ALTER TABLE files ADD COLUMN preset TEXT NOT NULL DEFAULT ''").run(); }
+  catch (e) { if (!/duplicate column/i.test(String(e && e.message || e))) throw e; }
+  schemaOk = true;
+}
+
 function bytesOf(v) {                       // D1 returns BLOB as Array<number> or ArrayBuffer
   return v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v || []);
 }
@@ -222,7 +252,7 @@ async function unpairDevice(req, env, id) {
 // ---------- routes: files + jobs (web) ----------
 async function listFiles(req, env) {
   const r = await env.DB.prepare(
-    `SELECT f.id, f.name, f.size, f.source, f.device_id, f.created_at, u.name AS user_name, d.name AS device_name
+    `SELECT f.id, f.name, f.size, f.preset, f.source, f.device_id, f.created_at, u.name AS user_name, d.name AS device_name
        FROM files f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN devices d ON d.id = f.device_id
       ORDER BY f.created_at DESC LIMIT 300`).all();
   return json(req, { files: r.results });
@@ -235,9 +265,10 @@ async function uploadFile(req, env, u, url) {
   const data = await readBytes(req);
   if (!data) return fail(req, 400, "bad_size");
   const name = cleanName(url.searchParams.get("name"));
-  const r = await env.DB.prepare("INSERT INTO files (name, size, data, source, user_id, created_at) VALUES (?, ?, ?, 'web', ?, ?)")
-    .bind(name, data.length, data, u.id, now()).run();
-  return json(req, { ok: true, id: r.meta.last_row_id, name });
+  const preset = presetFor(url.searchParams.get("preset"), name, data.length);
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, source, user_id, created_at) VALUES (?, ?, ?, ?, 'web', ?, ?)")
+    .bind(name, data.length, data, preset, u.id, now()).run();
+  return json(req, { ok: true, id: r.meta.last_row_id, name, preset });
 }
 async function fileBytes(req, env, id) {
   const f = await env.DB.prepare("SELECT name, data FROM files WHERE id = ?").bind(id).first();
@@ -258,7 +289,7 @@ async function deleteFile(req, env, id) {
 async function listJobs(req, env) {
   const r = await env.DB.prepare(
     `SELECT j.id, j.device_id, j.kind, j.file_id, j.status, j.note, j.created_at, j.updated_at,
-            f.name AS file_name, f.size AS file_size, d.name AS device_name, u.name AS user_name
+            f.name AS file_name, f.size AS file_size, f.preset AS file_preset, d.name AS device_name, u.name AS user_name
        FROM jobs j LEFT JOIN files f ON f.id = j.file_id LEFT JOIN devices d ON d.id = j.device_id
        LEFT JOIN users u ON u.id = j.user_id ORDER BY j.id DESC LIMIT 100`).all();
   return json(req, { jobs: r.results });
@@ -266,11 +297,13 @@ async function listJobs(req, env) {
 async function createJob(req, env, u) {
   const b = await body(req);
   const dev = await env.DB.prepare("SELECT id FROM devices WHERE id = ?").bind(String(b.device_id || "")).first();
-  const f = await env.DB.prepare("SELECT id FROM files WHERE id = ?").bind(Number(b.file_id)).first();
+  const f = await env.DB.prepare("SELECT id, preset FROM files WHERE id = ?").bind(Number(b.file_id)).first();
   if (!dev || !f) return fail(req, 404, "not_found");
+  const kind = b.kind === "master" ? "master" : "file";
+  if (kind === "master" && !f.preset) return fail(req, 400, "no_preset");     // device must know size + SUM address
   const r = await env.DB.prepare(
-    "INSERT INTO jobs (device_id, kind, file_id, status, user_id, created_at, updated_at) VALUES (?, 'file', ?, 'pending', ?, ?, ?)")
-    .bind(dev.id, f.id, u.id, now(), now()).run();
+    "INSERT INTO jobs (device_id, kind, file_id, status, user_id, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?, ?)")
+    .bind(dev.id, kind, f.id, u.id, now(), now()).run();
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
 async function resendJob(req, env, id) {        // rejected / cancelled -> pending again (device asks again)
@@ -316,9 +349,9 @@ async function devPoll(req, env, d) {
   if (t - d.last_seen >= SEEN_EVERY)
     await env.DB.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").bind(t, d.id).run();
   const j = await env.DB.prepare(
-    `SELECT j.id, j.kind, j.file_id, f.name, f.size FROM jobs j JOIN files f ON f.id = j.file_id
+    `SELECT j.id, j.kind, j.file_id, f.name, f.size, f.preset FROM jobs j JOIN files f ON f.id = j.file_id
       WHERE j.device_id = ? AND j.status = 'pending' ORDER BY j.id LIMIT 1`).bind(d.id).first();
-  return json(req, { name: d.name, job: j ? { id: j.id, kind: j.kind, file: j.file_id, fname: j.name, size: j.size } : null });
+  return json(req, { name: d.name, job: j ? { id: j.id, kind: j.kind, file: j.file_id, fname: j.name, size: j.size, preset: j.preset } : null });
 }
 async function devFile(req, env, d, id) {
   const ok = await env.DB.prepare("SELECT 1 FROM jobs WHERE device_id = ? AND file_id = ? AND status = 'pending'").bind(d.id, id).first();
@@ -335,8 +368,9 @@ async function devUpload(req, env, d, url) {
   const data = await readBytes(req);
   if (!data) return fail(req, 400, "bad_size");
   const name = cleanName(url.searchParams.get("name"));
-  const r = await env.DB.prepare("INSERT INTO files (name, size, data, source, device_id, created_at) VALUES (?, ?, ?, 'device', ?, ?)")
-    .bind(name, data.length, data, d.id, now()).run();
+  const preset = presetFor(url.searchParams.get("preset"), name, data.length);
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, source, device_id, created_at) VALUES (?, ?, ?, ?, 'device', ?, ?)")
+    .bind(name, data.length, data, preset, d.id, now()).run();
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
 
@@ -348,6 +382,7 @@ async function route(req, env) {
     let m;
     {
       if (p === "" || p === "/") return json(req, { service: "eeprom-programmer-device", ok: true });
+      await ensureSchema(env);
 
       // device side
       if (p.startsWith("/dev/")) {
