@@ -189,16 +189,19 @@ function route() {
   if (!token) return showAuth();
   let v = (location.hash || "#devices").slice(1);
   const em = v.match(/^edit-(\d+)$/);
+  const dm = v.match(/^device-([A-Z0-9-]+)$/);
   if (em) v = "edit";
+  else if (dm) { v = "device"; devId = dm[1]; }
   else if (!["devices", "files", "admin"].includes(v) || (v === "admin" && me.role !== "admin")) v = "devices";
   view = v;
   document.querySelectorAll(".view").forEach((s) => (s.hidden = s.id !== "v-" + v));
-  document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "edit" ? "files" : v)));
+  setTab(v === "device" ? "devices" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
   stopTimer();
   if (em) { openEditor(Number(em[1])); return; }        // editor: no auto refresh (it would reset typing)
   refresh();
   if (v !== "admin") timer = setInterval(() => { if (!document.hidden && !$("#dlg").open) refresh(); }, REFRESH_MS);
 }
+function setTab(t) { document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.view === t)); }
 function stopTimer() { clearInterval(timer); timer = 0; }
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && token && !$("#app").hidden) refresh(); });
@@ -207,35 +210,79 @@ async function refresh() {
   if (view === "edit") return;
   try {
     if (view === "devices") await loadDevices();
+    else if (view === "device") await loadDevice();
     else if (view === "files") await loadFiles();
     else if (view === "admin") await loadUsers();
   } catch (e) { if (e.code !== "login") toast(errText(e), true); }
 }
 
 // ---------- devices ----------
+// W4: Devices = cards; each opens its own page (#device-<ID>) with only that device's files and sends.
+// Computer page (#files) = files uploaded from a computer (files.device_id empty).
+let files = [], jobs = [];
+let devId = "";                                  // device shown on the device page
+const JOB = {
+  pending:   ["amber", "waiting for device"],
+  accepted:  ["green", "accepted"],
+  rejected:  ["red", "rejected on device"],
+  cancelled: ["grey", "cancelled"],
+};
+const devLabel = (id) => String(id || "").replace("EEPROM-PROGRAMMER-", "Programmer ");
+const devName = (id) => { const d = devices.find((x) => x.id === id); return d ? d.name : devLabel(id); };
+
 async function loadDevices() {
-  const r = await api("/api/devices");
-  devices = r.devices;
+  const [dr, fr] = await Promise.all([api("/api/devices"), api("/api/files")]);
+  devices = dr.devices; files = fr.files;
+  const count = (id) => files.filter((f) => f.device_id === id).length;
+  // unpaired devices whose files are still here: shown so their files can still be opened
+  const gone = [...new Set(files.filter((f) => f.device_id && !devices.some((d) => d.id === f.device_id)).map((f) => f.device_id))];
   const el = $("#dev-list");
-  if (!devices.length) { el.innerHTML = `<div class="panel empty">No device paired yet.</div>`; return; }
+  if (!devices.length && !gone.length) { el.innerHTML = `<div class="panel empty">No device paired yet.</div>`; return; }
+  const nf = (n) => n ? `${n} file${n > 1 ? "s" : ""}` : "none";
   el.innerHTML = devices.map((d) => `
     <article class="panel dev">
       <div class="dev-top">
-        <h3 title="${esc(d.name)}">${esc(d.name)}</h3>
+        <h3 title="${esc(d.name)}"><a href="#device-${esc(d.id)}">${esc(d.name)}</a></h3>
         <span class="state${d.online ? " on" : ""}">${d.online ? "online" : "offline"}</span>
       </div>
       <div class="dev-id">${esc(d.id)}</div>
       <dl class="kv">
         <dt>Last seen</dt><dd>${esc(ago(d.last_seen))}</dd>
         <dt>Firmware</dt><dd>${esc(d.fw || "-")}</dd>
-        <dt>Paired by</dt><dd>${esc(d.paired_by_name || d.paired_by_email || "-")} · ${esc(when(d.paired_at))}</dd>
+        <dt>Files</dt><dd>${nf(count(d.id))}</dd>
         <dt>Waiting</dt><dd>${d.pending ? `<span class="pill amber">${d.pending} file${d.pending > 1 ? "s" : ""} to accept</span>` : "nothing"}</dd>
       </dl>
       <div class="dev-btns">
+        <a class="btn sm primary" href="#device-${esc(d.id)}">Open</a>
         <button class="btn sm" data-rename="${esc(d.id)}" type="button">Rename</button>
         <button class="btn sm danger" data-unpair="${esc(d.id)}" type="button">Unpair</button>
       </div>
+    </article>`).join("") + gone.map((id) => `
+    <article class="panel dev gone">
+      <div class="dev-top">
+        <h3><a href="#device-${esc(id)}">${esc(devLabel(id))}</a></h3>
+        <span class="state">not paired</span>
+      </div>
+      <div class="dev-id">${esc(id)}</div>
+      <dl class="kv"><dt>Files</dt><dd>${nf(count(id))}</dd></dl>
+      <div class="dev-btns"><a class="btn sm" href="#device-${esc(id)}">Open</a></div>
     </article>`).join("");
+}
+
+function devRename(d) {
+  ask("Rename device", `<label class="form">Name<input name="nm" maxlength="40" value="${esc(d.name)}" required></label><p id="dlg-msg" class="msg"></p>`,
+    { ok: "Save", onOk: async (f) => {
+      try { await api("/api/devices/" + d.id, { method: "POST", json: { name: f.nm.value } }); refresh(); return ""; }
+      catch (e) { return errText(e); }
+    } });
+}
+async function devUnpair(d) {
+  const yes = await ask("Unpair device?", `<p><b>${esc(d.name)}</b><br><span class="mono">${esc(d.id)}</span></p>
+    <p class="muted">The device stops getting work. Files waiting for it are cancelled. Its files stay on this site. Pair it again with a new code.</p>`,
+    { ok: "Unpair", danger: true });
+  if (!yes) return;
+  try { await api("/api/devices/" + d.id, { method: "DELETE" }); toast("Unpaired " + d.name); refresh(); }
+  catch (e) { toast(errText(e), true); }
 }
 
 $("#dev-list").addEventListener("click", (ev) => {
@@ -243,21 +290,7 @@ $("#dev-list").addEventListener("click", (ev) => {
   if (!b) return;
   const d = devices.find((x) => x.id === (b.dataset.rename || b.dataset.unpair));
   if (!d) return;
-  if (b.dataset.rename) {
-    ask("Rename device", `<label class="form">Name<input name="nm" maxlength="40" value="${esc(d.name)}" required></label><p id="dlg-msg" class="msg"></p>`,
-      { ok: "Save", onOk: async (f) => {
-        try { await api("/api/devices/" + d.id, { method: "POST", json: { name: f.nm.value } }); refresh(); return ""; }
-        catch (e) { return errText(e); }
-      } });
-  } else {
-    ask("Unpair device?", `<p><b>${esc(d.name)}</b><br><span class="mono">${esc(d.id)}</span></p>
-      <p class="muted">The device stops getting work. Files waiting for it are cancelled. Pair it again with a new code.</p>`,
-      { ok: "Unpair", danger: true }).then(async (yes) => {
-      if (!yes) return;
-      try { await api("/api/devices/" + d.id, { method: "DELETE" }); toast("Unpaired " + d.name); refresh(); }
-      catch (e) { toast(errText(e), true); }
-    });
-  }
+  if (b.dataset.rename) devRename(d); else devUnpair(d);
 });
 
 $("#f-pair").addEventListener("submit", async (ev) => {
@@ -273,43 +306,97 @@ $("#f-pair").addEventListener("submit", async (ev) => {
 });
 $("#f-pair").code.addEventListener("input", (ev) => { ev.target.value = ev.target.value.replace(/\D/g, "").slice(0, 6); });
 
-// ---------- files + jobs ----------
-let files = [], jobs = [];
-const JOB = {
-  pending:   ["amber", "waiting for device"],
-  accepted:  ["green", "accepted"],
-  rejected:  ["red", "rejected on device"],
-  cancelled: ["grey", "cancelled"],
-};
+// ---------- one device (W4) ----------
+async function loadDevice() {
+  const [dr, fr, jr] = await Promise.all([api("/api/devices"), api("/api/files"), api("/api/jobs")]);
+  devices = dr.devices; files = fr.files; jobs = jr.jobs;
+  const d = devices.find((x) => x.id === devId);
+  $("#dv-name").textContent = d ? d.name : devLabel(devId);
+  const st = $("#dv-state");
+  st.textContent = d ? (d.online ? "online" : "offline") : "not paired";
+  st.className = "state" + (d && d.online ? " on" : "");
+  $("#dv-id").textContent = devId;
+  $("#dv-kv").innerHTML = d ? `
+      <dt>Last seen</dt><dd>${esc(ago(d.last_seen))}</dd>
+      <dt>Firmware</dt><dd>${esc(d.fw || "-")}</dd>
+      <dt>Paired by</dt><dd>${esc(d.paired_by_name || d.paired_by_email || "-")} · ${esc(when(d.paired_at))}</dd>
+      <dt>Waiting</dt><dd>${d.pending ? `<span class="pill amber">${d.pending} file${d.pending > 1 ? "s" : ""} to accept</span>` : "nothing"}</dd>`
+    : `<dt>Status</dt><dd>Not paired. Its files are kept here. Pair it again (Devices → Pair) to send files to it.</dd>`;
+  $("#dv-btns").innerHTML = d ? `
+      <button class="btn primary" data-dv="send" type="button">Send a computer file</button>
+      <button class="btn" data-dv="rename" type="button">Rename</button>
+      <button class="btn danger" data-dv="unpair" type="button">Unpair</button>` : "";
+  $("#dv-files").innerHTML = fileRows(files.filter((f) => f.device_id === devId), "device");
+  const dj = jobs.filter((j) => j.device_id === devId);
+  $("#dv-jobs").innerHTML = dj.length ? dj.map((j) => {
+    const [c, t] = JOB[j.status] || ["grey", j.status];
+    const again = (j.status === "rejected" || j.status === "cancelled") && !j.file_gone;
+    return `<tr>
+      <td class="name">${esc(j.file_name || "(file)")}${j.kind === "master" ? ' <span class="pill violet">as Master</span>' : ""}${j.file_gone ? ' <span class="pill grey">deleted</span>' : ""}</td>
+      <td><span class="pill ${c}">${esc(t)}</span>${j.note ? ` <span class="small">${esc(j.note)}</span>` : ""}</td>
+      <td class="small">${esc(j.user_name || "-")}</td>
+      <td class="small">${esc(ago(j.updated_at))}</td>
+      <td class="act">${j.status === "pending" ? `<button class="btn sm" data-cancel="${j.id}" type="button">Cancel</button>` : ""}${again ? `<button class="btn sm" data-again="${j.id}" type="button">Send again</button>` : ""}</td>
+    </tr>`;
+  }).join("") : `<tr><td colspan="5" class="empty">Nothing sent to this device yet.</td></tr>`;
+}
 
-async function loadFiles() {
-  const [fr, jr, dr] = await Promise.all([api("/api/files"), api("/api/jobs"), api("/api/devices")]);
-  files = fr.files; jobs = jr.jobs; devices = dr.devices;
-  $("#file-rows").innerHTML = files.length ? files.map((f) => `
+$("#dv-btns").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  const d = b && devices.find((x) => x.id === devId);
+  if (!d) return;
+  if (b.dataset.dv === "send") sendComputerFile(d);
+  else if (b.dataset.dv === "rename") devRename(d);
+  else if (b.dataset.dv === "unpair") devUnpair(d);
+});
+
+/* device page: pick a computer file and send it here */
+function sendComputerFile(d) {
+  const pc = files.filter((f) => !f.device_id);
+  if (!pc.length) { toast("No computer files yet. Upload one on the Computer page.", true); return; }
+  const opts = pc.map((f) => `<option value="${f.id}">${esc(f.name)} · ${esc(size(f.size))} · ${esc(f.preset || "no preset")}</option>`).join("");
+  ask("Send to " + d.name, `
+    <label class="form">Computer file<select name="file">${opts}</select></label>
+    <label class="form">Send as<select name="kind">
+      <option value="master">As Master (M) on the EEPROM page</option>
+      <option value="file">Only save the file on the device</option></select></label>
+    <p class="muted">The device asks before taking it. If it is rejected, use “Send again”.</p><p id="dlg-msg" class="msg"></p>`,
+    { ok: "Send", onOk: async (fm) => {
+      const f = pc.find((x) => String(x.id) === fm.file.value);
+      if (!f) return ERR.not_found;
+      if (fm.kind.value === "master" && !f.preset) return ERR.no_preset;
+      try {
+        await api("/api/jobs", { method: "POST", json: { device_id: d.id, file_id: f.id, kind: fm.kind.value } });
+        toast("Sent. Waiting for the device to accept."); refresh(); return "";
+      } catch (e) { return errText(e); }
+    } });
+}
+
+// ---------- file tables (Computer page + device page) ----------
+/* mode "computer": 4th column = who uploaded / mode "device": 4th column = sent by the device or edited here */
+function fileRows(list, mode) {
+  if (!list.length) return `<tr><td colspan="6" class="empty">${mode === "computer"
+    ? "No computer files yet. Upload a .bin above."
+    : "No files from this device yet. On the device: EEPROM page → M → Send Read to web, or File page → Upload."}</td></tr>`;
+  return list.map((f) => `
     <tr>
       <td class="name">${esc(f.name)}</td>
       <td class="num">${esc(size(f.size))}</td>
       <td class="nowrap"><span class="small">${esc(f.preset || "-")}</span></td>
-      <td>${f.source === "device"
-        ? `<span class="pill cyan">device</span> <span class="small">${esc(f.device_name || f.device_id)}</span>`
-        : `<span class="pill violet">web</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
+      <td>${mode === "computer" ? `<span class="small">${esc(f.user_name || "-")}</span>`
+        : f.source === "device" ? `<span class="pill cyan">from device</span>`
+        : `<span class="pill violet">edited</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
       <td class="small">${esc(when(f.created_at))}</td>
       <td class="act">
         <a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button><button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>
       </td>
-    </tr>`).join("") : `<tr><td colspan="6" class="empty">No files yet. Upload a .bin, or save one from a device (File page → Upload).</td></tr>`;
+    </tr>`).join("");
+}
 
-  $("#job-rows").innerHTML = jobs.length ? jobs.map((j) => {
-    const [c, t] = JOB[j.status] || ["grey", j.status];
-    const again = j.status === "rejected" || j.status === "cancelled";
-    return `<tr>
-      <td class="name">${esc(j.file_name || "(deleted file)")}${j.kind === "master" ? ' <span class="pill violet">as Master</span>' : ""}</td>
-      <td>${esc(j.device_name || j.device_id)}</td>
-      <td><span class="pill ${c}">${esc(t)}</span>${j.note ? ` <span class="small">${esc(j.note)}</span>` : ""}</td>
-      <td class="small">${esc(ago(j.updated_at))}</td>
-      <td class="act">${j.status === "pending" ? `<button class="btn sm" data-cancel="${j.id}" type="button">Cancel</button>` : ""}${again && j.file_name ? `<button class="btn sm" data-again="${j.id}" type="button">Send again</button>` : ""}</td>
-    </tr>`;
-  }).join("") : `<tr><td colspan="5" class="empty">Nothing sent yet.</td></tr>`;
+async function loadFiles() {
+  const [fr, dr] = await Promise.all([api("/api/files"), api("/api/devices")]);
+  files = fr.files; devices = dr.devices;
+  $("#file-rows").innerHTML = fileRows(files.filter((f) => !f.device_id), "computer");
 }
 
 $("#up-file").addEventListener("change", (ev) => {
@@ -331,7 +418,7 @@ $("#f-upload").addEventListener("submit", async (ev) => {
   } catch (e) { msg(m, errText(e), "err"); }
 });
 
-$("#file-rows").addEventListener("click", async (ev) => {
+async function fileClick(ev) {
   const b = ev.target.closest("button");
   if (!b) return;
   const f = files.find((x) => String(x.id) === (b.dataset.dl || b.dataset.send || b.dataset.del));
@@ -345,35 +432,39 @@ $("#file-rows").addEventListener("click", async (ev) => {
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     } catch (e) { toast(errText(e), true); }
   } else if (b.dataset.send) {
-    sendDialog(f);
+    sendDialog(f, "Send to device", f.device_id || "");
   } else {
     const yes = await ask("Delete file?", `<p><span class="mono">${esc(f.name)}</span></p><p class="muted">This cannot be undone. Sends still waiting for this file are cancelled.</p>`, { ok: "Delete", danger: true });
     if (!yes) return;
     try { await api("/api/files/" + f.id, { method: "DELETE" }); toast("Deleted " + f.name); refresh(); }
     catch (e) { toast(errText(e), true); }
   }
-});
+}
+document.querySelectorAll(".file-rows").forEach((tb) => tb.addEventListener("click", fileClick));
 
-/* send a file to a device: as Master (W3: device switches to the file's preset, loads it as M and also saves it) or just as a file */
-function sendDialog(f, title = "Send to device") {
+/* send a file to a device: as Master (W3: device switches to the file's preset, loads it as M and also saves it) or just as a file.
+   pre = device chosen first (its own device for a device file) */
+function sendDialog(f, title = "Send to device", pre = "") {
   if (!devices.length) { toast("Pair a device first (Devices page).", true); return Promise.resolve(false); }
-  const opts = devices.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
+  const opts = devices.map((d) => `<option value="${esc(d.id)}"${d.id === pre ? " selected" : ""}>${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
   const kinds = (f.preset ? `<option value="master">As Master (M) on the EEPROM page · ${esc(f.preset)}</option>` : "") +
     `<option value="file">Only save the file on the device</option>`;
   return ask(title, `<p><span class="mono">${esc(f.name)}</span> · ${esc(size(f.size))}</p>
     <label class="form">Device<select name="dev">${opts}</select></label>
     <label class="form">Send as<select name="kind">${kinds}</select></label>
     ${f.preset ? "" : `<p class="hint">No preset on this file, so it cannot go as Master. Edit → pick the preset → save.</p>`}
-    <p class="muted">The device asks before taking it. If it is rejected, use “Send again”.</p><p id="dlg-msg" class="msg"></p>`,
+    <p class="muted">The device asks before taking it. If it is rejected, use “Send again” on that device's page.</p><p id="dlg-msg" class="msg"></p>`,
     { ok: "Send", onOk: async (fm) => {
       try {
         await api("/api/jobs", { method: "POST", json: { device_id: fm.dev.value, file_id: f.id, kind: fm.kind.value } });
-        toast("Sent. Waiting for the device to accept."); if (view === "files") refresh(); return "";
+        toast("Sent to " + devName(fm.dev.value) + ". Waiting for the device to accept.");
+        if (view !== "edit") refresh();
+        return "";
       } catch (e) { return errText(e); }
     } });
 }
 
-$("#job-rows").addEventListener("click", async (ev) => {
+document.querySelectorAll(".job-rows").forEach((tb) => tb.addEventListener("click", async (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
   try {
@@ -381,7 +472,7 @@ $("#job-rows").addEventListener("click", async (ev) => {
     if (b.dataset.again) { await api(`/api/jobs/${b.dataset.again}/resend`, { method: "POST" }); toast("Sent again. Waiting for the device."); }
     refresh();
   } catch (e) { toast(errText(e), true); }
-});
+}));
 
 // ---------- EEPROM editor (W3) ----------
 // Rows: Address | Hex | Dec | New. Only the New column is typed by the user; SUM is never fixed automatically,
@@ -467,6 +558,14 @@ function edPresetOptions() {
   }).join("");
 }
 
+/* editor back link: to the file's device page, or to Computer (W4) */
+function edBack(f) {
+  const a = $("#ed-back");
+  if (f && f.device_id) { a.href = "#device-" + f.device_id; a.textContent = "← " + (f.device_name || devLabel(f.device_id)); }
+  else { a.href = "#files"; a.textContent = "← Computer"; }
+  setTab(f && f.device_id ? "devices" : "files");
+}
+
 async function openEditor(id) {
   if (ed && ed.id === id) { edRender(); return; }    // back to the same file: keep the edits
   if (ed && ed.chg.size && !(await ask("Discard changes?", `<p>${ed.chg.size} changed byte(s) in <span class="mono">${esc(ed.name)}</span> are not saved.</p>`, { ok: "Discard", danger: true }))) {
@@ -485,9 +584,13 @@ async function openEditor(id) {
     const data = new Uint8Array(await bin.blob.arrayBuffer());
     const fit = PRESETS.filter((p) => p[1] * 128 === data.length);
     const preset = f.preset || (fit.find((p) => !p[2]) || fit[0] || [""])[0];   // unknown: the no-SUM size first
-    ed = { id, name: f.name, size: data.length, preset, filePreset: f.preset, orig: data, cur: data.slice(), chg: new Set(), list: null, hit: -1 };
+    ed = { id, name: f.name, size: data.length, preset, filePreset: f.preset, orig: data, cur: data.slice(), chg: new Set(), list: null, hit: -1,
+           dev: f.device_id || "" };
+    edBack(f);
     $("#ed-name").textContent = f.name;
-    $("#ed-meta").innerHTML = `${esc(size(f.size))} · from ${f.source === "device" ? "device " + esc(f.device_name || f.device_id) : "web " + esc(f.user_name || "")}` +
+    $("#ed-meta").innerHTML = `${esc(size(f.size))} · ${f.source === "device" ? "from device " + esc(f.device_name || devLabel(f.device_id))
+      : f.device_id ? "edited by " + esc(f.user_name || "-") + " (device " + esc(f.device_name || devLabel(f.device_id)) + ")"
+      : "computer file, " + esc(f.user_name || "")}` +
       ` · ${esc(when(f.created_at))}` +
       (f.preset ? "" : fit.length ? ' · <span style="color:var(--amber)">preset not known: check the Preset box</span>'
                                   : ' · <span style="color:var(--red)">size does not match any preset</span>');
@@ -582,7 +685,7 @@ $("#ed-save").addEventListener("click", async () => {
     <p id="dlg-msg" class="msg"></p>`,
     { ok: "Save", onOk: async (fm) => {
       try {
-        saved = await api(`/api/files?name=${encodeURIComponent(fm.nm.value)}&preset=${encodeURIComponent(ed.preset)}`, { method: "POST", raw: ed.cur });
+        saved = await api(`/api/files?name=${encodeURIComponent(fm.nm.value)}&preset=${encodeURIComponent(ed.preset)}&from=${ed.id}`, { method: "POST", raw: ed.cur });
         return "";
       } catch (e) { return errText(e); }
     } });
@@ -595,8 +698,8 @@ $("#ed-save").addEventListener("click", async () => {
   $("#ed-meta").textContent = `${size(ed.size)} · saved from ${old}`;
   edList(); edRender(); edRenderSum(); edRenderCount();
   try { [devices, files] = await Promise.all([api("/api/devices").then((r) => r.devices), api("/api/files").then((r) => r.files)]); } catch { /* keep old lists */ }
-  const f = files.find((x) => x.id === saved.id) || { id: saved.id, name: saved.name, size: ed.size, preset: saved.preset };
-  if (devices.length) sendDialog(f, "Saved. Send it to a device?");
+  const f = files.find((x) => x.id === saved.id) || { id: saved.id, name: saved.name, size: ed.size, preset: saved.preset, device_id: saved.device_id };
+  if (devices.length) sendDialog(f, "Saved. Send it to a device?", ed.dev);
   else toast("Saved as " + saved.name);
 });
 

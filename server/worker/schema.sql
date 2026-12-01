@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS files (
   data       BLOB    NOT NULL,
   preset     TEXT    NOT NULL DEFAULT '',      -- W3: EEPROM preset e.g. "16k 16A" ('' = unknown)
   source     TEXT    NOT NULL,                 -- web | device
-  device_id  TEXT,
+  device_id  TEXT,                              -- W4: NULL = computer file; device file = sent by it or edited from one of its files
   user_id    INTEGER,
   created_at INTEGER NOT NULL
 );
@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   device_id  TEXT    NOT NULL,
   kind       TEXT    NOT NULL,                 -- file (save on device) | master (W3: load as Master + save)
   file_id    INTEGER NOT NULL,
+  file_name  TEXT    NOT NULL DEFAULT '',      -- W4: name kept after the file is deleted
   status     TEXT    NOT NULL,                 -- pending | accepted | rejected | cancelled
   note       TEXT    NOT NULL DEFAULT '',      -- e.g. saved as [SD] x.bin
   user_id    INTEGER,

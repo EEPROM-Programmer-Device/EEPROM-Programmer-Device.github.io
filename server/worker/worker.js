@@ -18,6 +18,8 @@
 //   GET  /api/files   POST /api/files?name=x.bin&preset=16k%2016A (bytes)   GET/DELETE /api/files/:id
 //   GET  /api/jobs    POST /api/jobs {device_id,file_id,kind: file|master}  POST /api/jobs/:id/resend   DELETE /api/jobs/:id
 //   (W3) files.preset = EEPROM preset name ("16k 16A"); job kind "master" = device loads it as Master (M) on its EEPROM page
+//   (W4) POST /api/files?...&from=<file id>: a file edited on the web keeps the device_id of the file it came from
+//        (files.device_id NULL = computer file); jobs.file_name keeps the name after the file is deleted
 //   GET  /api/admin/users   POST /api/admin/users/:id {status?, role?}   DELETE /api/admin/users/:id
 
 const ALLOWED_ORIGINS = [
@@ -100,12 +102,17 @@ function presetFor(asked, name, size) {
   return g ? g[0] : "";
 }
 
-// W3 added files.preset: add the column on first use (no need to rerun schema.sql on an existing database)
+// columns added after the first release: add them on first use (no need to rerun schema.sql on an existing database)
 let schemaOk = false;
+async function addColumn(env, sql) {               // true = column was just added
+  try { await env.DB.prepare(sql).run(); return true; }
+  catch (e) { if (!/duplicate column/i.test(String(e && e.message || e))) throw e; return false; }
+}
 async function ensureSchema(env) {
   if (schemaOk) return;
-  try { await env.DB.prepare("ALTER TABLE files ADD COLUMN preset TEXT NOT NULL DEFAULT ''").run(); }
-  catch (e) { if (!/duplicate column/i.test(String(e && e.message || e))) throw e; }
+  await addColumn(env, "ALTER TABLE files ADD COLUMN preset TEXT NOT NULL DEFAULT ''");          // W3
+  if (await addColumn(env, "ALTER TABLE jobs ADD COLUMN file_name TEXT NOT NULL DEFAULT ''"))   // W4: fill in for old jobs
+    await env.DB.prepare("UPDATE jobs SET file_name = COALESCE((SELECT name FROM files f WHERE f.id = jobs.file_id), '') WHERE file_name = ''").run();
   schemaOk = true;
 }
 
@@ -266,9 +273,13 @@ async function uploadFile(req, env, u, url) {
   if (!data) return fail(req, 400, "bad_size");
   const name = cleanName(url.searchParams.get("name"));
   const preset = presetFor(url.searchParams.get("preset"), name, data.length);
-  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, source, user_id, created_at) VALUES (?, ?, ?, ?, 'web', ?, ?)")
-    .bind(name, data.length, data, preset, u.id, now()).run();
-  return json(req, { ok: true, id: r.meta.last_row_id, name, preset });
+  // W4: saved from the editor = stays with the device of the file it was edited from (none = computer file)
+  const from = Number(url.searchParams.get("from") || 0);
+  const src = from ? await env.DB.prepare("SELECT device_id FROM files WHERE id = ?").bind(from).first() : null;
+  const dev = src && src.device_id ? src.device_id : null;
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, source, device_id, user_id, created_at) VALUES (?, ?, ?, ?, 'web', ?, ?, ?)")
+    .bind(name, data.length, data, preset, dev, u.id, now()).run();
+  return json(req, { ok: true, id: r.meta.last_row_id, name, preset, device_id: dev });
 }
 async function fileBytes(req, env, id) {
   const f = await env.DB.prepare("SELECT name, data FROM files WHERE id = ?").bind(id).first();
@@ -289,7 +300,7 @@ async function deleteFile(req, env, id) {
 async function listJobs(req, env) {
   const r = await env.DB.prepare(
     `SELECT j.id, j.device_id, j.kind, j.file_id, j.status, j.note, j.created_at, j.updated_at,
-            f.name AS file_name, f.size AS file_size, f.preset AS file_preset, d.name AS device_name, u.name AS user_name
+            COALESCE(f.name, NULLIF(j.file_name, '')) AS file_name, (f.id IS NULL) AS file_gone, f.size AS file_size, f.preset AS file_preset, d.name AS device_name, u.name AS user_name
        FROM jobs j LEFT JOIN files f ON f.id = j.file_id LEFT JOIN devices d ON d.id = j.device_id
        LEFT JOIN users u ON u.id = j.user_id ORDER BY j.id DESC LIMIT 100`).all();
   return json(req, { jobs: r.results });
@@ -297,13 +308,13 @@ async function listJobs(req, env) {
 async function createJob(req, env, u) {
   const b = await body(req);
   const dev = await env.DB.prepare("SELECT id FROM devices WHERE id = ?").bind(String(b.device_id || "")).first();
-  const f = await env.DB.prepare("SELECT id, preset FROM files WHERE id = ?").bind(Number(b.file_id)).first();
+  const f = await env.DB.prepare("SELECT id, name, preset FROM files WHERE id = ?").bind(Number(b.file_id)).first();
   if (!dev || !f) return fail(req, 404, "not_found");
   const kind = b.kind === "master" ? "master" : "file";
   if (kind === "master" && !f.preset) return fail(req, 400, "no_preset");     // device must know size + SUM address
   const r = await env.DB.prepare(
-    "INSERT INTO jobs (device_id, kind, file_id, status, user_id, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?, ?)")
-    .bind(dev.id, kind, f.id, u.id, now(), now()).run();
+    "INSERT INTO jobs (device_id, kind, file_id, file_name, status, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)")
+    .bind(dev.id, kind, f.id, f.name, u.id, now(), now()).run();
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
 async function resendJob(req, env, id) {        // rejected / cancelled -> pending again (device asks again)

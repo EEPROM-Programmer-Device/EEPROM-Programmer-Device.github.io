@@ -44,6 +44,11 @@ Worker → **Settings → Variables and Secrets → Add** (Type = **Secret**)
 Worker → Edit code → วาง `worker.js` ใหม่ → Deploy เท่านั้น
 ไม่ต้องรัน `schema.sql` ซ้ำ: Worker เพิ่มคอลัมน์ `files.preset` ให้เองตอนใช้งานครั้งแรก
 
+## อัปเดตเป็น W4 (แยกหน้า Computer / หน้าของแต่ละเครื่อง)
+Worker → Edit code → วาง `worker.js` ใหม่ → Deploy เท่านั้น
+ไม่ต้องรัน `schema.sql` ซ้ำ: Worker เพิ่มคอลัมน์ `jobs.file_name` ให้เอง และเติมชื่อไฟล์ให้งานเก่าที่ไฟล์ยังอยู่
+(งานเก่าที่ลบไฟล์ไปก่อนอัปเดตจะไม่มีชื่อ ขึ้นเป็น "(file)")
+
 ## อัปเดตโค้ดครั้งต่อไป
 Worker → Edit code → วาง `worker.js` ใหม่ → Deploy (ข้อมูลใน D1 ไม่หาย)
 ถ้า `schema.sql` มีตารางใหม่ ให้รันใน Console อีกรอบ (ใช้ `IF NOT EXISTS` รันซ้ำได้)
