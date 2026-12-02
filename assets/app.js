@@ -87,6 +87,10 @@ const ERR = {
   admin_only: "Admins only.",
   not_allowed: "Your role cannot change this account.",
   read_only: "Your role (Service) can only look, not change.",
+  key_taken: "This model key already exists.",
+  bad_family: "Pick a family of the same kind.",
+  family_in_use: "Models still use this family. Move or delete them first.",
+  name_taken: "This name is already used.",
   no_preset: "This file has no preset yet. Open it in Edit, pick the preset and save it first.",
   not_found: "File not found (deleted?).",
 };

@@ -184,7 +184,7 @@ function rpRender(P, b, info) {
   const n = Math.min(b[rpN(P.log.count)], P.log.points);
   const pg1 = [], pg2 = [], pg3 = [];
   const sw = (P.software || []).map((s) => [esc(s.name), rpStock(b, s.stock), rpVer(b, s.para), rpVer(b, s.core)]);
-  pg1.push(`<div class="rp-hdr"><div class="rp-prog">EEPROM Programmer Device · Release Version 1.0</div><div class="rp-date">${rpDate(info.file.created_at)}</div></div>
+  pg1.push(`<div class="rp-hdr"><div class="rp-prog">EEPROM Programmer Device · Release Version 1.1</div><div class="rp-date">${rpDate(info.file.created_at)}</div></div>
     <div class="rp-cardrow"><div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name.replace(/\s+/g, "_") : "Unknown")}</b></div></div>`);
   pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>SKU</th><td id="rp-sku-cell">${esc(info.sku)}</td></tr></tbody></table>`);
   pg1.push(`<table class="rp-tbl rp-sw"><thead><tr><th>Software</th><th>Stock number</th><th>Parameter version</th><th>Core version</th></tr></thead>
@@ -238,10 +238,7 @@ async function openReport(id) {
     $("#rp-title").textContent = f.name;
     rpTopH();
     $("#rp-sku").value = f.name.replace(/\.bin$/i, "");          // SKU in the report header (editable, also the PDF file name)
-    const sel = $("#rp-model");
-    const kind = RP.kind;
-    sel.innerHTML = `<option value="">Model: auto</option>` + RP.models.filter((m) => m.kind === kind)
-      .map((m) => `<option value="${m.id}">${esc(m.key)} · ${esc(m.name)} (${esc(m.family_name)})</option>`).join("");
+    rpFillModels();
     RP.det = det;
     await reportDraw();
   } catch (e) { msg(msgEl, errText(e), "err"); }
@@ -251,9 +248,11 @@ async function reportDraw() {
   const pick = $("#rp-model").value;
   const m = pick ? RP.models.find((x) => String(x.id) === pick) : det && RP.models.find((x) => x.kind === det.kind && x.key === det.key);
   $("#rp-detect").textContent = det ? `Read from the chip: stock no. ${det.stock} → model key ${det.key}` : "This file is not a known log format (needs 4096 bytes).";
+  $("#rp-addmodel").hidden = true;
   if (!m) {
     box.innerHTML = "";
-    msg(msgEl, det ? `Unknown model ${det.key}. ` + (canManage() ? `Add it in the ${RP_KIND_NAME[RP.kind]} tab settings (or pick a model above).` : "Ask an ADMIN to add this model, or pick one above.")
+    $("#rp-addmodel").hidden = !(det && canManage());   // ADMIN: add the key read from this chip right here
+    msg(msgEl, det ? `Unknown model ${det.key}. ` + (canManage() ? "Add it with the button, or pick a model above." : "Ask an ADMIN to add this model, or pick one above.")
       : `No ${RP_KIND_NAME[RP.kind]} report for this file yet.`, "warn");
     return;
   }
@@ -266,6 +265,17 @@ async function reportDraw() {
   box.innerHTML = rpRender(P, b, { file: RP.file, model: m, sku: $("#rp-sku").value });
 }
 $("#rp-model").addEventListener("change", () => reportDraw().catch((e) => toast(errText(e), true)));
+function rpFillModels() {
+  $("#rp-model").innerHTML = `<option value="">Model: auto</option>` + RP.models.filter((m) => m.kind === RP.kind)
+    .map((m) => `<option value="${m.id}">${esc(m.key)} · ${esc(m.name)} (${esc(m.family_name)})</option>`).join("");
+}
+$("#rp-addmodel").addEventListener("click", async () => {
+  if (!RP.det) return;
+  if (!(await rpModelDialog({ kind: RP.kind, key: RP.det.key }))) return;
+  await rpLoadLists(true);
+  rpFillModels();
+  reportDraw().catch((e) => toast(errText(e), true));
+});
 $("#rp-sku").addEventListener("input", (ev) => { const c = $("#rp-sku-cell"); if (c) c.textContent = ev.target.value; });
 
 /* ---------- Download PDF: each .rp-page -> image -> one A4 landscape page (html2canvas + jsPDF from cdnjs, loaded on first use) ---------- */
@@ -305,6 +315,29 @@ rpTopH();
 $("#rp-zin").addEventListener("click", () => rpStep(1));
 $("#rp-zout").addEventListener("click", () => rpStep(-1));
 $("#rp-zfit").addEventListener("click", () => rpZoom(1));
+/* right mouse button held + drag = move the report around (left / right inside the paper, up / down = the page) */
+let rpDrag = null;
+$("#rp-paper").addEventListener("mousedown", (ev) => {
+  if (ev.button !== 2) return;
+  rpDrag = { x: ev.clientX, y: ev.clientY, moved: false };
+  $("#rp-paper").classList.add("rp-dragging");
+  ev.preventDefault();
+});
+window.addEventListener("mousemove", (ev) => {
+  if (!rpDrag) return;
+  const dx = ev.clientX - rpDrag.x, dy = ev.clientY - rpDrag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 2) rpDrag.moved = true;
+  $("#rp-paper").scrollLeft -= dx;
+  window.scrollBy(0, -dy);
+  rpDrag.x = ev.clientX; rpDrag.y = ev.clientY;
+});
+window.addEventListener("mouseup", (ev) => {
+  if (!rpDrag || ev.button !== 2) return;
+  rpDrag.done = Date.now();
+  $("#rp-paper").classList.remove("rp-dragging");
+  RP.lastDrag = rpDrag; rpDrag = null;
+});
+$("#rp-paper").addEventListener("contextmenu", (ev) => ev.preventDefault());   // right button = drag on the report, no menu
 $("#rp-paper").addEventListener("wheel", (ev) => {
   if (!ev.ctrlKey) return;                               // plain wheel = scroll as usual
   ev.preventDefault();                                   // Ctrl + wheel (and touch-pad pinch) zooms the report, not the page
@@ -370,7 +403,54 @@ async function rpAdminList() {
       <td class="c">${f.models}</td><td class="c small">${esc(f.updated_by_name || "-")}</td>
       <td class="act">${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>`).join("")
     : `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} settings yet. Import a JSON file.</td></tr>`;
+  const mods = RP.models.filter((m) => m.kind === RP.kind);
+  $("#rp-mod-rows").innerHTML = mods.length ? mods.map((m) => `<tr>
+      <td class="c mono">${esc(m.key)}</td><td class="name">${esc(m.name)}</td><td class="c">${esc(m.family_name || "-")}</td>
+      <td class="c small">${m.overrides && Object.keys(m.overrides).length ? '<span class="pill violet" title="' + esc(JSON.stringify(m.overrides)) + '">yes</span>' : "-"}</td>
+      <td class="c small">${esc(m.user_name || "-")}</td>
+      <td class="act"><button class="btn sm" data-rpmed="${m.id}" type="button">Edit</button><button class="btn sm danger" data-rpmdel="${m.id}" type="button">Delete</button></td></tr>`).join("")
+    : `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} models yet.</td></tr>`;
 }
+
+/* add / edit a model: key read from the chip (ADC = stock no. 5 digits, PWRs = EEPROM drawing no.) -> family.
+   m = existing model, or {key} to start a new one (e.g. from "Unknown model" on a report). Returns true when saved */
+async function rpModelDialog(m = {}) {
+  await rpLoadLists(true);
+  const kind = m.kind || RP.kind, name = RP_KIND_NAME[kind];
+  const fams = RP.families.filter((f) => f.kind === kind);
+  if (!fams.length) { toast(`No ${name} family yet. Import a JSON file in ${name} settings first.`, true); return false; }
+  const adc = kind === "adc";
+  const keyHelp = adc ? "5 digits = first 5 of the main stock no. read from the chip (e.g. 61531)" : "EEPROM drawing no. read from the chip (e.g. HH0009122B)";
+  return ask(m.id ? `Edit ${name} model` : `Add ${name} model`, `
+    <label class="form">Model key <span class="hint">${keyHelp}</span>
+      <input name="key" required value="${esc(m.key || "")}" ${adc ? 'inputmode="numeric" pattern="\\d{5}" maxlength="5"' : 'maxlength="20" pattern="[A-Za-z0-9]{4,20}"'} autocomplete="off"></label>
+    <label class="form">Name <span class="hint">shown as Card Type on the report</span>
+      <input name="name" required maxlength="60" value="${esc(m.name || "")}" autocomplete="off"></label>
+    <label class="form">Family <span class="hint">EEPROM map + how to decode and draw</span>
+      <select name="fam">${fams.map((f) => `<option value="${f.id}"${f.id === m.family_id ? " selected" : ""}>${esc(f.name)}${f.version ? "" : " (not published)"}</option>`).join("")}</select></label>
+    <p id="dlg-msg" class="msg"></p>`,
+    { ok: m.id ? "Save" : "Add model", onOk: async (f) => {
+      const json = { kind, key: f.key.value.trim(), name: f.name.value.trim(), family_id: Number(f.fam.value), overrides: m.overrides || {} };
+      try {
+        await api("/api/rp/models" + (m.id ? "/" + m.id : ""), { method: m.id ? "PUT" : "POST", json });
+        toast((m.id ? "Saved " : "Added ") + json.key + " · " + json.name);
+        return "";
+      } catch (e) { return errText(e); }
+    } });
+}
+$("#rp-mod-add").addEventListener("click", async () => { if (await rpModelDialog({ kind: RP.kind })) rpAdminList(); });
+$("#rp-mod-rows").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  const m = RP.models.find((x) => String(x.id) === (b.dataset.rpmed || b.dataset.rpmdel));
+  if (!m) return;
+  if (b.dataset.rpmed) { if (await rpModelDialog(m)) rpAdminList(); return; }
+  const yes = await ask("Delete model?", `<p><span class="mono">${esc(m.key)}</span> · ${esc(m.name)}</p>
+    <p class="muted">Reports of this key show "Unknown model" again. Files stay.</p>`, { ok: "Delete", danger: true });
+  if (!yes) return;
+  try { await api("/api/rp/models/" + m.id, { method: "DELETE" }); toast("Deleted " + m.key); rpAdminList(); }
+  catch (e) { toast(errText(e), true); }
+});
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button[data-rppub]");
   if (!b) return;

@@ -20,7 +20,7 @@
     <img class="mark lg" src="assets/favicon.svg" alt="" width="56" height="56">
     <span class="eyebrow">AHTH · ESP32-S3</span>
     <h1>EEPROM Programmer Device</h1>
-    <span class="ver">Release Version 1.0</span>
+    <span class="ver">Release Version 1.1</span>
     <p class="muted">Pair programmers, send .bin files to them and collect the ones they read.</p>
   </div>
   <section class="panel auth-card">
@@ -49,7 +49,7 @@
 <div id="app" hidden>
   <header class="top">
     <div class="top-in">
-      <a class="brand" href="#devices"><img class="mark" src="assets/favicon.svg" alt="" width="26" height="26"><span class="brand-txt"><span>EEPROM Programmer</span><span class="ver">Release Version 1.0</span></span></a>
+      <a class="brand" href="#devices"><img class="mark" src="assets/favicon.svg" alt="" width="26" height="26"><span class="brand-txt"><span>EEPROM Programmer</span><span class="ver">Release Version 1.1</span></span></a>
       <nav class="tabs">
         <a href="#devices" data-view="devices">Devices</a>
         <a href="#files" data-view="files" id="nav-files">Upload Cloud</a>
@@ -202,6 +202,16 @@
             <tbody id="rp-fam-rows"></tbody>
           </table>
         </div>
+        <div class="rp-modhead">
+          <h3 class="sub">Models</h3>
+          <button class="btn primary sm" id="rp-mod-add" type="button">+ Add model</button>
+        </div>
+        <div class="panel table-wrap">
+          <table class="tbl">
+            <thead><tr><th class="c">Model key</th><th class="hc">Name</th><th class="c">Family</th><th class="c">Changes</th><th class="c">Updated by</th><th class="act"></th></tr></thead>
+            <tbody id="rp-mod-rows"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -222,8 +232,9 @@
         </span>
         <button class="btn primary" id="rp-print" type="button">Download PDF</button>
         <p id="rp-msg" class="msg" role="status"></p>
+        <button class="btn sm" id="rp-addmodel" type="button" hidden>+ Add this model</button>
       </div>
-      <div id="rp-paper" class="rp-paper" title="Ctrl + mouse wheel = zoom the report only"><div id="rp-zoombox" class="rp-zoombox"></div></div>
+      <div id="rp-paper" class="rp-paper" title="Ctrl + mouse wheel = zoom the report · hold the right mouse button and drag = move"><div id="rp-zoombox" class="rp-zoombox"></div></div>
     </section>
 
     <!-- admin -->

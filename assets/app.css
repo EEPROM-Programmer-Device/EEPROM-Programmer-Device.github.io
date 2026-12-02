@@ -274,6 +274,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .rp-svg { width: 100%; height: auto; display: block; }
 
+.rp-modhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.rp-modhead .sub { margin: 18px 0 10px; }
 /* R1 tabs ADC / PWRs: zone buttons */
 .rpt-zones { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
 .rpt-zones button { font: 500 14px var(--f-body); color: var(--muted); background: rgba(5,7,11,.5); border: 1px solid var(--line); border-radius: 99px; padding: 6px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
@@ -281,3 +283,4 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rpt-zones .cnt { font: 500 11px var(--f-mono); background: rgba(255,255,255,.08); border-radius: 99px; padding: 1px 7px; }
 /* report bar (model, SKU, zoom, PDF) stays under the top bar while scrolling a zoomed report */
 .rp-bar { position: sticky; top: calc(var(--top-h, 60px) + env(safe-area-inset-top, 0px)); z-index: 4; background: rgba(12,17,26,.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.rp-paper.rp-dragging, .rp-paper.rp-dragging * { cursor: grabbing !important; user-select: none; }
