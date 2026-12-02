@@ -102,6 +102,18 @@ function presetFor(asked, name, size) {
   return g ? g[0] : "";
 }
 
+/* checksum of a file for the lists (W5): "AB10" = SUM bytes stored at the preset's SUM address, "" = preset has none.
+   sum_ok = stored matches (0xFFFF - sum of bytes before the SUM address) & 0xFFFF, same formula as the firmware */
+function sumOf(data, preset) {
+  const p = PRESETS.find((x) => x[0] === preset);
+  const sa = p ? p[2] : 0;
+  if (!sa || sa + 1 >= data.length) return { sum: "", ok: 0 };
+  let t = 0;
+  for (let i = 0; i < sa; i++) t += data[i];
+  const stored = (data[sa] << 8) | data[sa + 1];
+  return { sum: stored.toString(16).toUpperCase().padStart(4, "0"), ok: stored === ((0xFFFF - t) & 0xFFFF) ? 1 : 0 };
+}
+
 // columns added after the first release: add them on first use (no need to rerun schema.sql on an existing database)
 let schemaOk = false;
 async function addColumn(env, sql) {               // true = column was just added
@@ -113,6 +125,13 @@ async function ensureSchema(env) {
   await addColumn(env, "ALTER TABLE files ADD COLUMN preset TEXT NOT NULL DEFAULT ''");          // W3
   if (await addColumn(env, "ALTER TABLE jobs ADD COLUMN file_name TEXT NOT NULL DEFAULT ''"))   // W4: fill in for old jobs
     await env.DB.prepare("UPDATE jobs SET file_name = COALESCE((SELECT name FROM files f WHERE f.id = jobs.file_id), '') WHERE file_name = ''").run();
+  await addColumn(env, "ALTER TABLE files ADD COLUMN sum TEXT");                                  // W5: NULL = not worked out yet
+  await addColumn(env, "ALTER TABLE files ADD COLUMN sum_ok INTEGER NOT NULL DEFAULT 0");
+  const old = await env.DB.prepare("SELECT id, data, preset FROM files WHERE sum IS NULL LIMIT 200").all();
+  for (const f of old.results) {                                                                 // files from before W5
+    const c = sumOf(bytesOf(f.data), f.preset);
+    await env.DB.prepare("UPDATE files SET sum = ?, sum_ok = ? WHERE id = ?").bind(c.sum, c.ok, f.id).run();
+  }
   schemaOk = true;
 }
 
@@ -259,7 +278,7 @@ async function unpairDevice(req, env, id) {
 // ---------- routes: files + jobs (web) ----------
 async function listFiles(req, env) {
   const r = await env.DB.prepare(
-    `SELECT f.id, f.name, f.size, f.preset, f.source, f.device_id, f.created_at, u.name AS user_name, d.name AS device_name
+    `SELECT f.id, f.name, f.size, f.preset, f.sum, f.sum_ok, f.source, f.device_id, f.created_at, u.name AS user_name, d.name AS device_name
        FROM files f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN devices d ON d.id = f.device_id
       ORDER BY f.created_at DESC LIMIT 300`).all();
   return json(req, { files: r.results });
@@ -277,8 +296,9 @@ async function uploadFile(req, env, u, url) {
   const from = Number(url.searchParams.get("from") || 0);
   const src = from ? await env.DB.prepare("SELECT device_id FROM files WHERE id = ?").bind(from).first() : null;
   const dev = src && src.device_id ? src.device_id : null;
-  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, source, device_id, user_id, created_at) VALUES (?, ?, ?, ?, 'web', ?, ?, ?)")
-    .bind(name, data.length, data, preset, dev, u.id, now()).run();
+  const c = sumOf(data, preset);
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'web', ?, ?, ?)")
+    .bind(name, data.length, data, preset, c.sum, c.ok, dev, u.id, now()).run();
   return json(req, { ok: true, id: r.meta.last_row_id, name, preset, device_id: dev });
 }
 async function fileBytes(req, env, id) {
@@ -300,7 +320,7 @@ async function deleteFile(req, env, id) {
 async function listJobs(req, env) {
   const r = await env.DB.prepare(
     `SELECT j.id, j.device_id, j.kind, j.file_id, j.status, j.note, j.created_at, j.updated_at,
-            COALESCE(f.name, NULLIF(j.file_name, '')) AS file_name, (f.id IS NULL) AS file_gone, f.size AS file_size, f.preset AS file_preset, d.name AS device_name, u.name AS user_name
+            COALESCE(f.name, NULLIF(j.file_name, '')) AS file_name, (f.id IS NULL) AS file_gone, f.size AS file_size, f.preset AS file_preset, f.sum AS file_sum, f.sum_ok AS file_sum_ok, d.name AS device_name, u.name AS user_name
        FROM jobs j LEFT JOIN files f ON f.id = j.file_id LEFT JOIN devices d ON d.id = j.device_id
        LEFT JOIN users u ON u.id = j.user_id ORDER BY j.id DESC LIMIT 100`).all();
   return json(req, { jobs: r.results });
@@ -380,8 +400,9 @@ async function devUpload(req, env, d, url) {
   if (!data) return fail(req, 400, "bad_size");
   const name = cleanName(url.searchParams.get("name"));
   const preset = presetFor(url.searchParams.get("preset"), name, data.length);
-  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, source, device_id, created_at) VALUES (?, ?, ?, ?, 'device', ?, ?)")
-    .bind(name, data.length, data, preset, d.id, now()).run();
+  const c = sumOf(data, preset);
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'device', ?, ?)")
+    .bind(name, data.length, data, preset, c.sum, c.ok, d.id, now()).run();
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
 

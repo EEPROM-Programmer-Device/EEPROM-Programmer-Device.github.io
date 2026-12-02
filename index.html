@@ -41,7 +41,7 @@
     </form>
     <p id="auth-msg" class="msg" role="status"></p>
   </section>
-  <footer class="foot">Developed by Apiwat Kamsiri</footer>
+  <footer class="foot">Developed by Apiwat Kamsiri · Release Version 1.0</footer>
 </main>
 
 <!-- ============ app ============ -->
@@ -51,7 +51,7 @@
       <a class="brand" href="#devices"><img class="mark" src="assets/favicon.svg" alt="" width="26" height="26">EEPROM Programmer</a>
       <nav class="tabs">
         <a href="#devices" data-view="devices">Devices</a>
-        <a href="#files" data-view="files">Computer</a>
+        <a href="#files" data-view="files">Upload Cloud</a>
         <a href="#admin" data-view="admin" id="nav-admin" hidden>Admin</a>
       </nav>
       <div class="me">
@@ -86,8 +86,8 @@
     <!-- files -->
     <section id="v-files" class="view" hidden>
       <div class="vhead">
-        <h2>Computer files</h2>
-        <p class="muted">.bin files uploaded from a computer (up to 32 KB). Files read by a device are on that device's page (Devices → open).</p>
+        <h2>Uploaded files</h2>
+        <p class="muted">.bin files uploaded to the cloud from a computer (up to 32 KB). Files read by a device are on that device's page (Devices → open).</p>
       </div>
       <form id="f-upload" class="panel upload">
         <label class="drop">
@@ -99,7 +99,7 @@
       </form>
       <div class="panel table-wrap">
         <table class="tbl">
-          <thead><tr><th>Name</th><th class="num">Size</th><th>Preset</th><th>Added by</th><th>Added</th><th class="act"></th></tr></thead>
+          <thead><tr><th>Name</th><th class="num">Size</th><th>Preset</th><th>Checksum</th><th>Added by</th><th>Added</th><th class="act"></th></tr></thead>
           <tbody id="file-rows" class="file-rows"></tbody>
         </table>
       </div>
@@ -120,14 +120,14 @@
       <p class="muted small-note">Files it sent (READ → Send Read to web, File page → Upload) and files edited from them here.</p>
       <div class="panel table-wrap">
         <table class="tbl">
-          <thead><tr><th>Name</th><th class="num">Size</th><th>Preset</th><th>Kind</th><th>Added</th><th class="act"></th></tr></thead>
+          <thead><tr><th>Name</th><th class="num">Size</th><th>Preset</th><th>Checksum</th><th>Kind</th><th>Added</th><th class="act"></th></tr></thead>
           <tbody id="dv-files" class="file-rows"></tbody>
         </table>
       </div>
       <h3 class="sub">Sent to this device</h3>
       <div class="panel table-wrap">
         <table class="tbl">
-          <thead><tr><th>File</th><th>Status</th><th>By</th><th>Updated</th><th class="act"></th></tr></thead>
+          <thead><tr><th>File</th><th>Checksum</th><th>Status</th><th>By</th><th>Updated</th><th class="act"></th></tr></thead>
           <tbody id="dv-jobs" class="job-rows"></tbody>
         </table>
       </div>
@@ -136,7 +136,7 @@
     <!-- EEPROM editor (W3): #edit-<file id> -->
     <section id="v-edit" class="view" hidden>
       <div class="vhead">
-        <a href="#files" class="back" id="ed-back">← Computer</a>
+        <a href="#files" class="back" id="ed-back">← Upload Cloud</a>
         <h2 id="ed-name" class="ed-name">Loading…</h2>
         <p id="ed-meta" class="muted"></p>
       </div>
@@ -176,6 +176,7 @@
         </table>
       </div>
     </section>
+    <footer class="foot app-foot">EEPROM Programmer Device · Release Version 1.0</footer>
   </main>
 </div>
 

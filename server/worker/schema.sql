@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS files (
   size       INTEGER NOT NULL,
   data       BLOB    NOT NULL,
   preset     TEXT    NOT NULL DEFAULT '',      -- W3: EEPROM preset e.g. "16k 16A" ('' = unknown)
+  sum        TEXT,                             -- W5: SUM bytes at the preset's SUM address e.g. 'AB10' ('' = preset has none)
+  sum_ok     INTEGER NOT NULL DEFAULT 0,       -- W5: 1 = stored SUM matches the calculated one
   source     TEXT    NOT NULL,                 -- web | device
   device_id  TEXT,                              -- W4: NULL = computer file; device file = sent by it or edited from one of its files
   user_id    INTEGER,

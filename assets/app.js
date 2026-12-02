@@ -13,6 +13,13 @@ const PRESETS = [
 ];
 const presetOf = (name) => PRESETS.find((p) => p[0] === name);
 const hex = (n, w) => n.toString(16).toUpperCase().padStart(w, "0");
+/* checksum cell (W5): "AB10h" = SUM bytes stored in the file, red when they do not match the calculated SUM,
+   "-" = preset has no SUM (or unknown), "" from the Worker = not worked out yet */
+function sumCell(sum, ok) {
+  if (!sum) return `<span class="small muted">-</span>`;
+  return ok ? `<span class="sumv">${esc(sum)}h</span>`
+    : `<span class="sumv bad" title="Stored SUM does not match the data">${esc(sum)}h ✗</span>`;
+}
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -218,7 +225,7 @@ async function refresh() {
 
 // ---------- devices ----------
 // W4: Devices = cards; each opens its own page (#device-<ID>) with only that device's files and sends.
-// Computer page (#files) = files uploaded from a computer (files.device_id empty).
+// Upload Cloud page (#files) = files uploaded from a computer (files.device_id empty).
 let files = [], jobs = [];
 let devId = "";                                  // device shown on the device page
 const JOB = {
@@ -323,7 +330,7 @@ async function loadDevice() {
       <dt>Waiting</dt><dd>${d.pending ? `<span class="pill amber">${d.pending} file${d.pending > 1 ? "s" : ""} to accept</span>` : "nothing"}</dd>`
     : `<dt>Status</dt><dd>Not paired. Its files are kept here. Pair it again (Devices → Pair) to send files to it.</dd>`;
   $("#dv-btns").innerHTML = d ? `
-      <button class="btn primary" data-dv="send" type="button">Send a computer file</button>
+      <button class="btn primary" data-dv="send" type="button">Send an uploaded file</button>
       <button class="btn" data-dv="rename" type="button">Rename</button>
       <button class="btn danger" data-dv="unpair" type="button">Unpair</button>` : "";
   $("#dv-files").innerHTML = fileRows(files.filter((f) => f.device_id === devId), "device");
@@ -333,12 +340,13 @@ async function loadDevice() {
     const again = (j.status === "rejected" || j.status === "cancelled") && !j.file_gone;
     return `<tr>
       <td class="name">${esc(j.file_name || "(file)")}${j.kind === "master" ? ' <span class="pill violet">as Master</span>' : ""}${j.file_gone ? ' <span class="pill grey">deleted</span>' : ""}</td>
+      <td class="nowrap">${j.file_gone ? `<span class="small muted">-</span>` : sumCell(j.file_sum, j.file_sum_ok)}</td>
       <td><span class="pill ${c}">${esc(t)}</span>${j.note ? ` <span class="small">${esc(j.note)}</span>` : ""}</td>
       <td class="small">${esc(j.user_name || "-")}</td>
       <td class="small">${esc(ago(j.updated_at))}</td>
       <td class="act">${j.status === "pending" ? `<button class="btn sm" data-cancel="${j.id}" type="button">Cancel</button>` : ""}${again ? `<button class="btn sm" data-again="${j.id}" type="button">Send again</button>` : ""}</td>
     </tr>`;
-  }).join("") : `<tr><td colspan="5" class="empty">Nothing sent to this device yet.</td></tr>`;
+  }).join("") : `<tr><td colspan="6" class="empty">Nothing sent to this device yet.</td></tr>`;
 }
 
 $("#dv-btns").addEventListener("click", (ev) => {
@@ -350,13 +358,13 @@ $("#dv-btns").addEventListener("click", (ev) => {
   else if (b.dataset.dv === "unpair") devUnpair(d);
 });
 
-/* device page: pick a computer file and send it here */
+/* device page: pick an uploaded file and send it here */
 function sendComputerFile(d) {
   const pc = files.filter((f) => !f.device_id);
-  if (!pc.length) { toast("No computer files yet. Upload one on the Computer page.", true); return; }
+  if (!pc.length) { toast("No uploaded files yet. Upload one on the Upload Cloud page.", true); return; }
   const opts = pc.map((f) => `<option value="${f.id}">${esc(f.name)} · ${esc(size(f.size))} · ${esc(f.preset || "no preset")}</option>`).join("");
   ask("Send to " + d.name, `
-    <label class="form">Computer file<select name="file">${opts}</select></label>
+    <label class="form">Uploaded file<select name="file">${opts}</select></label>
     <label class="form">Send as<select name="kind">
       <option value="master">As Master (M) on the EEPROM page</option>
       <option value="file">Only save the file on the device</option></select></label>
@@ -372,23 +380,25 @@ function sendComputerFile(d) {
     } });
 }
 
-// ---------- file tables (Computer page + device page) ----------
+// ---------- file tables (Upload Cloud page + device page) ----------
 /* mode "computer": 4th column = who uploaded / mode "device": 4th column = sent by the device or edited here */
 function fileRows(list, mode) {
-  if (!list.length) return `<tr><td colspan="6" class="empty">${mode === "computer"
-    ? "No computer files yet. Upload a .bin above."
+  if (!list.length) return `<tr><td colspan="7" class="empty">${mode === "computer"
+    ? "No uploaded files yet. Upload a .bin above."
     : "No files from this device yet. On the device: EEPROM page → M → Send Read to web, or File page → Upload."}</td></tr>`;
   return list.map((f) => `
     <tr>
       <td class="name">${esc(f.name)}</td>
       <td class="num">${esc(size(f.size))}</td>
       <td class="nowrap"><span class="small">${esc(f.preset || "-")}</span></td>
+      <td class="nowrap">${sumCell(f.sum, f.sum_ok)}</td>
       <td>${mode === "computer" ? `<span class="small">${esc(f.user_name || "-")}</span>`
         : f.source === "device" ? `<span class="pill cyan">from device</span>`
         : `<span class="pill violet">edited</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
       <td class="small">${esc(when(f.created_at))}</td>
       <td class="act">
-        <a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button><button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>
+        <a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button>${mode === "computer" ? ""
+          : `<button class="btn sm" data-cp="${f.id}" type="button" title="Copy to Upload Cloud so it can be sent to any device">To Upload Cloud</button>`}<button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>
       </td>
     </tr>`).join("");
 }
@@ -418,10 +428,28 @@ $("#f-upload").addEventListener("submit", async (ev) => {
   } catch (e) { msg(m, errText(e), "err"); }
 });
 
+/* device page: copy a device file to Upload Cloud (device_id empty) so any device can get it.
+   The copy is a new file: the device's own file stays on its page. Done in the browser:
+   download the bytes, then upload them again without "from" (no Worker change). */
+async function copyToCloud(f, btn) {
+  if (files.some((x) => !x.device_id && x.name === f.name)) {
+    const yes = await ask("Copy again?", `<p><span class="mono">${esc(f.name)}</span> is already in Upload Cloud.</p><p class="muted">Copy it anyway as a second file with the same name?</p>`, { ok: "Copy" });
+    if (!yes) return;
+  }
+  btn.disabled = true;
+  try {
+    const bin = await api("/api/files/" + f.id, { blob: true });
+    const q = "/api/files?name=" + encodeURIComponent(f.name) + (f.preset ? "&preset=" + encodeURIComponent(f.preset) : "");
+    const r = await api(q, { method: "POST", raw: await bin.blob.arrayBuffer() });
+    toast("Copied to Upload Cloud: " + r.name);
+    refresh();
+  } catch (e) { toast(errText(e), true); btn.disabled = false; }
+}
+
 async function fileClick(ev) {
   const b = ev.target.closest("button");
   if (!b) return;
-  const f = files.find((x) => String(x.id) === (b.dataset.dl || b.dataset.send || b.dataset.del));
+  const f = files.find((x) => String(x.id) === (b.dataset.dl || b.dataset.send || b.dataset.cp || b.dataset.del));
   if (!f) return;
   if (b.dataset.dl) {
     try {
@@ -433,6 +461,8 @@ async function fileClick(ev) {
     } catch (e) { toast(errText(e), true); }
   } else if (b.dataset.send) {
     sendDialog(f, "Send to device", f.device_id || "");
+  } else if (b.dataset.cp) {
+    copyToCloud(f, b);
   } else {
     const yes = await ask("Delete file?", `<p><span class="mono">${esc(f.name)}</span></p><p class="muted">This cannot be undone. Sends still waiting for this file are cancelled.</p>`, { ok: "Delete", danger: true });
     if (!yes) return;
@@ -496,11 +526,11 @@ function edRenderSum() {
   if (!s) { el.className = "panel ed-sum"; el.innerHTML = `<span class="grow muted">Preset ${esc(ed.preset || "-")} has no checksum.</span>`; return; }
   el.className = "panel ed-sum " + (s.ok ? "ok" : "bad");
   el.innerHTML = s.ok
-    ? `<span class="grow">SUM @${hex(s.sa, 3)}: stored <span class="sv">${hex(s.stored, 4)}</span> · calc <span class="sv">${hex(s.calc, 4)}</span> <span class="pill green">match</span></span>
+    ? `<span class="grow">SUM @${hex(s.sa, 3)}: stored <span class="sv good">${hex(s.stored, 4)}h</span> · calc <span class="sv good">${hex(s.calc, 4)}h</span> <span class="pill green">match</span></span>
        <button class="btn sm" data-jump="sum" type="button">Go to SUM</button>`
-    : `<span class="grow"><b>Checksum does not match.</b> Stored <span class="sv">${hex(s.stored, 4)}</span> · calculated <span class="sv">${hex(s.calc, 4)}</span>.
+    : `<span class="grow"><b>Checksum does not match.</b> Stored <span class="sv wrong">${hex(s.stored, 4)}h</span> · calculated <span class="sv good">${hex(s.calc, 4)}h</span>.
        It is not fixed for you: set <span class="sv">0x${hex(s.sa, 3)}</span> (high byte) and <span class="sv">0x${hex(s.sa + 1, 3)}</span> (low byte) yourself.
-       The device will not WRITE a Master with a wrong SUM.</span>
+       Save is blocked until the SUM is right.</span>
        <button class="btn sm primary" data-jump="sum" type="button">Go to SUM</button>`;
 }
 
@@ -509,7 +539,10 @@ function edRenderCount() {
   $("#ed-count").textContent = (n ? `${n} byte${n > 1 ? "s" : ""} changed` : "No changes") +
     (ed.preset !== ed.filePreset ? ` · preset set to ${ed.preset}` : "");
   $("#ed-undo").disabled = !n;
-  $("#ed-save").disabled = !n && ed.preset === ed.filePreset;   // a new preset alone is also worth saving
+  const s = edSumInfo();
+  $("#ed-save").disabled = (!n && ed.preset === ed.filePreset)   // a new preset alone is also worth saving
+    || (s && !s.ok);                                              // W5: wrong SUM = cannot save (nor send)
+  $("#ed-save").title = s && !s.ok ? "Fix the checksum first" : "";
 }
 
 function edList() {                                 // addresses shown: all, or only changed ones
@@ -558,11 +591,11 @@ function edPresetOptions() {
   }).join("");
 }
 
-/* editor back link: to the file's device page, or to Computer (W4) */
+/* editor back link: to the file's device page, or to Upload Cloud (W4) */
 function edBack(f) {
   const a = $("#ed-back");
   if (f && f.device_id) { a.href = "#device-" + f.device_id; a.textContent = "← " + (f.device_name || devLabel(f.device_id)); }
-  else { a.href = "#files"; a.textContent = "← Computer"; }
+  else { a.href = "#files"; a.textContent = "← Upload Cloud"; }
   setTab(f && f.device_id ? "devices" : "files");
 }
 
@@ -590,7 +623,7 @@ async function openEditor(id) {
     $("#ed-name").textContent = f.name;
     $("#ed-meta").innerHTML = `${esc(size(f.size))} · ${f.source === "device" ? "from device " + esc(f.device_name || devLabel(f.device_id))
       : f.device_id ? "edited by " + esc(f.user_name || "-") + " (device " + esc(f.device_name || devLabel(f.device_id)) + ")"
-      : "computer file, " + esc(f.user_name || "")}` +
+      : "uploaded file, " + esc(f.user_name || "")}` +
       ` · ${esc(when(f.created_at))}` +
       (f.preset ? "" : fit.length ? ' · <span style="color:var(--amber)">preset not known: check the Preset box</span>'
                                   : ' · <span style="color:var(--red)">size does not match any preset</span>');
@@ -677,11 +710,11 @@ function edNewName() {
 $("#ed-save").addEventListener("click", async () => {
   if (!ed) return;
   const s = edSumInfo();
+  if (s && !s.ok) { toast("Checksum does not match. Fix the SUM before saving.", true); return; }
   let saved = null;
   const ok = await ask("Save as new file", `
     <label class="form">File name<input name="nm" class="mono" value="${esc(edNewName())}" maxlength="47" required></label>
     <p class="muted">${ed.chg.size} changed byte(s) · preset <b>${esc(ed.preset || "-")}</b>. The original file stays as it is.</p>
-    ${s && !s.ok ? `<p class="msg err">Checksum does not match (stored ${hex(s.stored, 4)}, calc ${hex(s.calc, 4)}). You can save it, but the device will not WRITE it.</p>` : ""}
     <p id="dlg-msg" class="msg"></p>`,
     { ok: "Save", onOk: async (fm) => {
       try {

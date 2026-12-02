@@ -49,6 +49,11 @@ Worker → Edit code → วาง `worker.js` ใหม่ → Deploy เท่
 ไม่ต้องรัน `schema.sql` ซ้ำ: Worker เพิ่มคอลัมน์ `jobs.file_name` ให้เอง และเติมชื่อไฟล์ให้งานเก่าที่ไฟล์ยังอยู่
 (งานเก่าที่ลบไฟล์ไปก่อนอัปเดตจะไม่มีชื่อ ขึ้นเป็น "(file)")
 
+## อัปเดตเป็น W5 (คอลัมน์ Checksum)
+Worker → Edit code → วาง `worker.js` ใหม่ → Deploy เท่านั้น
+ไม่ต้องรัน `schema.sql` ซ้ำ: Worker เพิ่มคอลัมน์ `files.sum` / `files.sum_ok` ให้เอง และคำนวณ checksum ของไฟล์เก่าให้ (ครั้งละ 200 ไฟล์)
+**Deploy Worker ก่อน push เว็บ** ไม่งั้นช่อง Checksum จะขึ้น "-" ทุกไฟล์จนกว่าจะ deploy
+
 ## อัปเดตโค้ดครั้งต่อไป
 Worker → Edit code → วาง `worker.js` ใหม่ → Deploy (ข้อมูลใน D1 ไม่หาย)
 ถ้า `schema.sql` มีตารางใหม่ ให้รันใน Console อีกรอบ (ใช้ `IF NOT EXISTS` รันซ้ำได้)
