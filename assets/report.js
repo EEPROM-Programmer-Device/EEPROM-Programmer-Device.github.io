@@ -62,6 +62,7 @@ function rpValue(P, s, b, i) {
 /* ---------- SVG graph ---------- */
 const RPG = { W: 1180, H: 430, L: 46, R: 200, T: 16, B: 46 };
 const RP_AX = 'font-size="10" font-family="Tahoma, Arial, sans-serif" fill="#222"';
+let RP_CLIP = 0;                                         // unique clipPath id per graph
 function rpSym(sym, x, y, c) {
   const k = 3.6;
   switch (sym) {
@@ -83,6 +84,8 @@ function rpGraph(P, g, b, n) {
   const Y = (v) => T + ph - (v - y0) / (y1 - y0) * ph;
   const inside = (v) => v != null && v >= y0 - 1e-9 && v <= y1 + 1e-9;
   const out = [], lab = [], leg = [];
+  const clipId = "rpclip" + (++RP_CLIP);
+  out.push(`<defs><clipPath id="${clipId}"><rect x="${L}" y="${T}" width="${pw}" height="${ph}"/></clipPath></defs>`);
   // grid + axes
   for (let v = y0; v <= y1 + 1e-9; v += g.yStep) {
     out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}" stroke="#d9d9d9" stroke-width="0.6"/>`,
@@ -106,16 +109,26 @@ function rpGraph(P, g, b, n) {
     const name = s.name || it.s, c = it.color || "#000";
     const val = (i) => (i < n ? rpValue(P, s, b, i) : null);
     if (it.type === "line" || it.type === "levelmap" || it.type === "vacline") {
+      /* like the Excel chart: a value that cannot be converted (byte 00, sensor open / short) or a slot with no data yet
+         is drawn far outside the axis, so the line shoots off the chart there (clipped at the frame) instead of leaving a gap.
+         it.beyond = value for slots after the data count (default: off the chart) */
+      const OFF = y1 + (y1 - y0), offv = (v) => (v == null || !Number.isFinite(v) ? OFF : v);
       let d = "", pen = false;
       for (let i = 0; i < pts; i++) {
-        let v = val(i);
-        if (it.type === "levelmap") v = v == null ? null : it.map[String(v)] ?? null;
-        else if (it.type === "vacline") v = i < n && rpValue(P, P.series[it.on], b, i) ? (v ? it.y1 : it.y0) : null;
-        else if (v != null) v = v * (it.scale ?? 1) + (it.offset ?? 0);
-        if (!inside(v)) { pen = false; continue; }
+        let v;
+        if (it.type === "line") {
+          if (i >= n) v = it.beyond ?? OFF;
+          else {
+            const raw = b[rpN(s.addr) + i];
+            v = rpValue(P, s, b, i);
+            if (v == null && s.conv === "table" && raw) { pen = false; continue; }     // value missing from the table = gap (Excel #VALUE!)
+            v = offv(v == null ? null : v * (it.scale ?? 1) + (it.offset ?? 0));
+          }
+        } else if (it.type === "levelmap") { v = val(i); v = v == null ? null : it.map[String(v)] ?? null; if (v == null) { pen = false; continue; } }
+        else { v = i < n && rpValue(P, P.series[it.on], b, i) ? (val(i) ? it.y1 : it.y0) : null; if (v == null) { pen = false; continue; } }
         d += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1); pen = true;
       }
-      if (d) out.push(`<path d="${d}" fill="none" stroke="${c}" stroke-width="${it.width || 1.4}" stroke-linejoin="round"/>`);
+      if (d) out.push(`<path d="${d}" fill="none" stroke="${c}" stroke-width="${it.width || 1.8}" stroke-linejoin="round" clip-path="url(#${clipId})"/>`);
       if (it.type === "levelmap") {
         for (const [k, y] of Object.entries(it.map)) {
           out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(y)}" y2="${Y(y)}" stroke="${c}" stroke-width="0.6" stroke-dasharray="3 3" opacity=".7"/>`);
@@ -130,8 +143,9 @@ function rpGraph(P, g, b, n) {
       lab.push([it.y0, name, c]);
       leg.push(`<span class="rp-lg"><svg width="22" height="10"><line x1="1" x2="21" y1="5" y2="5" stroke="${c}" stroke-width="2"/></svg>${esc(name)}</span>`);
     } else {                                              // symbols: mark (fixed row), markv (base + value), point (at value)
-      for (let i = 0; i < n && i < pts; i++) {
-        const v = val(i);
+      for (let i = 0; i < pts; i++) {
+        if (i >= n && it.beyond == null) break;
+        const v = i >= n ? it.beyond : val(i);            // point items may show "beyond" for slots without data (Excel: 0)
         let y = null;
         if (it.type === "mark") y = v ? it.y : null;
         else if (it.type === "markv") y = v == null ? null : it.base + v;
@@ -209,7 +223,7 @@ function rpRender(P, b, info) {
 
 /* ---------- view #report-<file id> ---------- */
 async function openReport(id) {
-  const box = $("#rp-paper"), msgEl = $("#rp-msg");
+  const box = $("#rp-zoombox"), msgEl = $("#rp-msg");
   box.innerHTML = ""; msg(msgEl, "Loading…");
   try {
     const [fr, bin] = await Promise.all([api("/api/files"), api("/api/files/" + id, { blob: true }), rpLoadLists(true)]);
@@ -222,6 +236,7 @@ async function openReport(id) {
     $("#rp-back").href = "#" + RP.kind;
     $("#rp-back").textContent = "← " + RP_KIND_NAME[RP.kind];
     $("#rp-title").textContent = f.name;
+    rpTopH();
     $("#rp-sku").value = f.name.replace(/\.bin$/i, "");          // SKU in the report header (editable, also the PDF file name)
     const sel = $("#rp-model");
     const kind = RP.kind;
@@ -232,7 +247,7 @@ async function openReport(id) {
   } catch (e) { msg(msgEl, errText(e), "err"); }
 }
 async function reportDraw() {
-  const box = $("#rp-paper"), msgEl = $("#rp-msg"), det = RP.det, b = RP.bytes;
+  const box = $("#rp-zoombox"), msgEl = $("#rp-msg"), det = RP.det, b = RP.bytes;
   const pick = $("#rp-model").value;
   const m = pick ? RP.models.find((x) => String(x.id) === pick) : det && RP.models.find((x) => x.kind === det.kind && x.key === det.key);
   $("#rp-detect").textContent = det ? `Read from the chip: stock no. ${det.stock} → model key ${det.key}` : "This file is not a known log format (needs 4096 bytes).";
@@ -264,25 +279,61 @@ function rpScript(src) {
     document.head.appendChild(s);
   });
 }
+/* ---------- zoom the report only (not the whole web page): buttons, Ctrl + wheel, touch-pad pinch ---------- */
+const RP_ZSTEPS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+RP.zoom = 1;
+function rpZoom(z, ax, ay) {                             // ax / ay = point (from the paper's top-left on screen) kept under the mouse
+  const paper = $("#rp-paper"), box = $("#rp-zoombox"), old = RP.zoom;
+  z = Math.min(3, Math.max(0.5, Math.round(z * 100) / 100));
+  if (z === old) return;
+  const r = paper.getBoundingClientRect();
+  if (ax == null) { ax = r.width / 2; ay = Math.min(r.height, innerHeight - Math.max(0, r.top)) / 2 + Math.max(0, -r.top); }
+  const cx = (paper.scrollLeft + ax) / old, cy = ay / old;     // content point under the mouse, before
+  RP.zoom = z;
+  box.style.zoom = z;
+  $("#rp-zfit").textContent = Math.round(z * 100) + "%";
+  paper.scrollLeft = cx * z - ax;
+  window.scrollBy(0, cy * z - ay);                       // keep that point at the same height on screen
+}
+function rpStep(dir) {
+  const up = RP_ZSTEPS.find((s) => s > RP.zoom + 1e-6), down = [...RP_ZSTEPS].reverse().find((s) => s < RP.zoom - 1e-6);
+  rpZoom(dir > 0 ? up ?? 3 : down ?? 0.5);
+}
+const rpTopH = () => document.documentElement.style.setProperty("--top-h", ($(".top")?.offsetHeight || 60) + "px");   // for the sticky report bar
+window.addEventListener("resize", rpTopH);
+rpTopH();
+$("#rp-zin").addEventListener("click", () => rpStep(1));
+$("#rp-zout").addEventListener("click", () => rpStep(-1));
+$("#rp-zfit").addEventListener("click", () => rpZoom(1));
+$("#rp-paper").addEventListener("wheel", (ev) => {
+  if (!ev.ctrlKey) return;                               // plain wheel = scroll as usual
+  ev.preventDefault();                                   // Ctrl + wheel (and touch-pad pinch) zooms the report, not the page
+  const r = $("#rp-paper").getBoundingClientRect();
+  rpZoom(RP.zoom * Math.exp(-ev.deltaY * 0.0025), ev.clientX - r.left, ev.clientY - r.top);
+}, { passive: false });
+
 $("#rp-print").addEventListener("click", async () => {
-  const pages = document.querySelectorAll("#rp-paper .rp-page"), btn = $("#rp-print");
+  const pages = document.querySelectorAll("#rp-zoombox .rp-page"), btn = $("#rp-print");
   if (!pages.length) return toast("No report to save", true);
   btn.disabled = true; btn.textContent = "Making PDF…";
+  const keep = RP.zoom;
+  $("#rp-zoombox").style.zoom = 1;                       // the PDF is always made at 100 %
   try {
     for (const s of RP_LIBS) await rpScript(s);
     const pdf = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
     const PW = 297, PH = 210, M = 7;
     for (let i = 0; i < pages.length; i++) {
-      const cv = await window.html2canvas(pages[i], { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false });
+      // scale 4 + PNG (lossless): text and thin lines stay sharp when the PDF is zoomed (JPEG blurred them)
+      const cv = await window.html2canvas(pages[i], { scale: 4, backgroundColor: "#ffffff", useCORS: true, logging: false });
       const r = Math.min((PW - 2 * M) / cv.width, (PH - 2 * M) / cv.height);
       if (i) pdf.addPage();
-      pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", (PW - cv.width * r) / 2, M, cv.width * r, cv.height * r);
+      pdf.addImage(cv, "PNG", (PW - cv.width * r) / 2, M, cv.width * r, cv.height * r, undefined, "FAST");
     }
     const sku = $("#rp-sku").value.trim().replace(/[^\w.-]+/g, "_");
     const d = new Date(RP.file.created_at * 1000), p = (v) => String(v).padStart(2, "0");
     pdf.save(`${sku || (RP.model ? RP.model.name.replace(/\s+/g, "_") : "report")}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.pdf`);
   } catch (e) { toast(e.message || String(e), true); }
-  finally { btn.disabled = false; btn.textContent = "Download PDF"; }
+  finally { btn.disabled = false; btn.textContent = "Download PDF"; $("#rp-zoombox").style.zoom = keep; }
 });
 
 /* ---------- Admin: import / export report profiles (until the Models tab exists) ---------- */
