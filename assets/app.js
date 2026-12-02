@@ -210,7 +210,7 @@ function showApp() {
   }).catch(() => {});
 }
 function roleUi() {
-  $("#me-name").textContent = (me.name || me.email) + " · " + roleName(me.role);
+  $("#me-name").innerHTML = `<span class="me-n">${esc(me.name || me.email)}</span><span class="me-role">${esc(roleName(me.role))}</span>`;   // role under the name
   $("#nav-admin").hidden = !canManage();                // Admin tab: Extra ADMIN / ADMIN only
   $("#nav-files").hidden = !canEdit();                  // service: no Upload Cloud
   document.body.classList.toggle("ro", !canEdit());

@@ -170,10 +170,8 @@ function rpRender(P, b, info) {
   const n = Math.min(b[rpN(P.log.count)], P.log.points);
   const pg1 = [], pg2 = [], pg3 = [];
   const sw = (P.software || []).map((s) => [esc(s.name), rpStock(b, s.stock), rpVer(b, s.para), rpVer(b, s.core)]);
-  pg1.push(`<div class="rp-hdr">
-      <div class="rp-prog">EEPROM Programmer Device · Release Version 1.0</div>
-      <div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name.replace(/\s+/g, "_") : "Unknown")}</b></div>
-      <div class="rp-date">${rpDate(info.file.created_at)}</div></div>`);
+  pg1.push(`<div class="rp-hdr"><div class="rp-prog">EEPROM Programmer Device · Release Version 1.0</div><div class="rp-date">${rpDate(info.file.created_at)}</div></div>
+    <div class="rp-cardrow"><div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name.replace(/\s+/g, "_") : "Unknown")}</b></div></div>`);
   pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>SKU</th><td id="rp-sku-cell">${esc(info.sku)}</td></tr></tbody></table>`);
   pg1.push(`<table class="rp-tbl rp-sw"><thead><tr><th>Software</th><th>Stock number</th><th>Parameter version</th><th>Core version</th></tr></thead>
     <tbody>${sw.map((r) => `<tr><th>${r[0]}</th><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("")}</tbody></table>`);
@@ -344,7 +342,7 @@ async function loadRpt() {
   const [r] = await Promise.all([api("/api/rp/files?kind=" + k), rpLoadLists(true)]);
   RP.list = r.files;
   const zones = RP_ZONES.filter(([z]) => (me.role === "service" ? z === "service" : z !== "other" || RP.list.some((f) => f.zone === "other")));
-  if (!zones.some(([z]) => z === RP.zone)) RP.zone = zones[0][0];
+  if (!zones.some(([z]) => z === RP.zone)) RP.zone = (zones.find(([z]) => RP.list.some((f) => f.zone === z)) || zones[0])[0];   // first zone that has files
   $("#rpt-zones").innerHTML = zones.map(([z, t]) => `<button type="button" role="tab" data-zone="${z}" class="${z === RP.zone ? "on" : ""}">${t}
       <span class="cnt">${RP.list.filter((f) => f.zone === z).length}</span></button>`).join("");
   const rows = RP.list.filter((f) => f.zone === RP.zone);
