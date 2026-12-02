@@ -3,7 +3,12 @@
 // Bindings (Worker > Settings):
 //   D1 database binding  DB              (tables: schema.sql)
 //   Secret               SESSION_SECRET  (long random text, signs login tokens)
-//   Secret               ADMIN_EMAIL     (this email becomes admin + approved on register)
+//   Secret               ADMIN_EMAIL     (this email = the one Extra ADMIN, approved on register; nobody can change it)
+//
+// Roles (users.role): super (Extra ADMIN, only ADMIN_EMAIL) > admin > design = rqa > service
+//   super / admin : approve users, set roles below their own (admin: design / rqa / service only), block / delete lower users
+//   design / rqa  : everything on the web except managing users (no Admin tab)
+//   service       : read only: pair devices, see / download files of devices paired by service users, no edit / send / delete / upload
 //
 // Web  (Authorization: Bearer <token>)          Device (Authorization: Device <id>:<secret>)
 //   POST /api/register {email,name,password}      POST /dev/pair/start {id, secret, fw} -> {code, expires}
@@ -20,7 +25,8 @@
 //   (W3) files.preset = EEPROM preset name ("16k 16A"); job kind "master" = device loads it as Master (M) on its EEPROM page
 //   (W4) POST /api/files?...&from=<file id>: a file edited on the web keeps the device_id of the file it came from
 //        (files.device_id NULL = computer file); jobs.file_name keeps the name after the file is deleted
-//   GET  /api/admin/users   POST /api/admin/users/:id {status?, role?}   DELETE /api/admin/users/:id
+//   GET  /api/admin/users (super / admin only)
+//   POST /api/admin/users/:id {status?, role?}   DELETE /api/admin/users/:id   (super / admin, lower roles only)
 
 const ALLOWED_ORIGINS = [
   "https://eeprom-programmer-device.github.io",
@@ -40,6 +46,15 @@ const PRESETS = [
   ["32k 362", 32, 0x362], ["32k 3FE", 32, 0x3FE], ["64k 4FE", 64, 0x4FE],
   ["8k", 8, 0], ["16k", 16, 0], ["32k", 32, 0], ["64k", 64, 0], ["128k", 128, 0], ["256k", 256, 0],
 ];
+
+const RANK = { super: 5, admin: 4, design: 2, rqa: 2, service: 1 };
+const rank = (r) => RANK[r] || 0;
+const canManage = (u) => u.role === "super" || u.role === "admin";
+const assignable = (u) => (u.role === "super" ? ["admin", "design", "rqa", "service"] : u.role === "admin" ? ["design", "rqa", "service"] : []);
+const superEmail = (env) => String(env.ADMIN_EMAIL || "").trim().toLowerCase();
+const isSuperEmail = (env, email) => !!superEmail(env) && String(email || "").toLowerCase() === superEmail(env);
+// devices in the service users' area: paired by a user whose role is service
+const SVC_DEVS = "SELECT sd.id FROM devices sd JOIN users su ON su.id = sd.paired_by WHERE su.role = 'service'";
 
 const now = () => Math.floor(Date.now() / 1000);
 const enc = new TextEncoder();
@@ -132,6 +147,10 @@ async function ensureSchema(env) {
     const c = sumOf(bytesOf(f.data), f.preset);
     await env.DB.prepare("UPDATE files SET sum = ?, sum_ok = ? WHERE id = ?").bind(c.sum, c.ok, f.id).run();
   }
+  // roles (2026-12-02): old "user" -> design, ADMIN_EMAIL -> super, any other super -> admin (only one Extra ADMIN)
+  await env.DB.prepare("UPDATE users SET role = 'design' WHERE role = 'user'").run();
+  await env.DB.prepare("UPDATE users SET role = 'admin' WHERE role = 'super' AND email <> ?").bind(superEmail(env)).run();
+  if (superEmail(env)) await env.DB.prepare("UPDATE users SET role = 'super' WHERE email = ?").bind(superEmail(env)).run();
   schemaOk = true;
 }
 
@@ -166,7 +185,9 @@ async function webUser(req, env) {
   if (!m || Number(m[2]) < now()) return null;
   if (!same(await hmac(env, `${m[1]}.${m[2]}`), m[3])) return null;
   const u = await env.DB.prepare("SELECT id, email, name, role, status FROM users WHERE id = ?").bind(Number(m[1])).first();
-  return u && u.status === "approved" ? u : null;
+  if (!u || u.status !== "approved") return null;
+  if (isSuperEmail(env, u.email)) u.role = "super";
+  return u;
 }
 
 // ---------- device auth ----------
@@ -191,9 +212,9 @@ async function register(req, env) {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail(req, 400, "bad_email");
   if (pw.length < 8) return fail(req, 400, "short_password");
   if (await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first()) return fail(req, 409, "email_taken");
-  const admin = env.ADMIN_EMAIL && email === String(env.ADMIN_EMAIL).trim().toLowerCase();
+  const admin = isSuperEmail(env, email);
   await env.DB.prepare("INSERT INTO users (email, name, pass, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(email, name, await hashPass(pw), admin ? "admin" : "user", admin ? "approved" : "pending", now()).run();
+    .bind(email, name, await hashPass(pw), admin ? "super" : "service", admin ? "approved" : "pending", now()).run();
   return json(req, { ok: true, status: admin ? "approved" : "pending" });
 }
 
@@ -203,7 +224,8 @@ async function login(req, env) {
   const u = await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
   if (!u || !(await checkPass(String(b.password || ""), u.pass))) return fail(req, 401, "wrong_login");
   if (u.status !== "approved") return fail(req, 403, u.status);     // pending | rejected
-  return json(req, { token: await makeToken(env, u.id), user: { id: u.id, email: u.email, name: u.name, role: u.role } });
+  const role = isSuperEmail(env, u.email) ? "super" : u.role;
+  return json(req, { token: await makeToken(env, u.id), user: { id: u.id, email: u.email, name: u.name, role } });
 }
 
 async function changePass(req, env, u) {
@@ -216,31 +238,43 @@ async function changePass(req, env, u) {
 }
 
 // ---------- routes: admin ----------
-async function adminUsers(req, env) {
-  const r = await env.DB.prepare("SELECT id, email, name, role, status, created_at FROM users ORDER BY status = 'pending' DESC, created_at").all();
-  return json(req, { users: r.results });
+async function adminUsers(req, env, u) {
+  const r = await env.DB.prepare("SELECT id, email, name, role, status, created_at FROM users " +
+    (u.role === "service" ? "WHERE role = 'service' " : "") + "ORDER BY status = 'pending' DESC, created_at").all();
+  return json(req, { users: r.results, assignable: assignable(u) });
+}
+/* the user u may change / delete: not yourself, not the Extra ADMIN, and only roles below your own */
+async function targetFor(req, env, u, id) {
+  if (id === u.id) return { err: fail(req, 400, "not_yourself") };
+  const t = await env.DB.prepare("SELECT id, email, role FROM users WHERE id = ?").bind(id).first();
+  if (!t) return { err: fail(req, 404, "not_found") };
+  if (isSuperEmail(env, t.email) || rank(t.role) >= rank(u.role)) return { err: fail(req, 403, "not_allowed") };
+  return { t };
 }
 async function adminSet(req, env, u, id) {
-  if (id === u.id) return fail(req, 400, "not_yourself");
+  const { err } = await targetFor(req, env, u, id);
+  if (err) return err;
   const b = await body(req);
-  if (b.status && ["pending", "approved", "rejected"].includes(b.status))
-    await env.DB.prepare("UPDATE users SET status = ? WHERE id = ?").bind(b.status, id).run();
-  if (b.role && ["user", "admin"].includes(b.role))
-    await env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(b.role, id).run();
+  if (b.role !== undefined && !assignable(u).includes(b.role)) return fail(req, 403, "not_allowed");
+  if (b.status !== undefined && !["pending", "approved", "rejected"].includes(b.status)) return fail(req, 400, "bad_request");
+  if (b.role) await env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(b.role, id).run();
+  if (b.status) await env.DB.prepare("UPDATE users SET status = ? WHERE id = ?").bind(b.status, id).run();
   return json(req, { ok: true });
 }
 async function adminDelete(req, env, u, id) {
-  if (id === u.id) return fail(req, 400, "not_yourself");
+  const { err } = await targetFor(req, env, u, id);
+  if (err) return err;
   await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id).run();
   return json(req, { ok: true });
 }
 
 // ---------- routes: devices (web) ----------
-async function listDevices(req, env) {
+async function listDevices(req, env, u) {
   const r = await env.DB.prepare(
     `SELECT d.id, d.name, d.fw, d.paired_at, d.last_seen, u.name AS paired_by_name, u.email AS paired_by_email,
             (SELECT COUNT(*) FROM jobs j WHERE j.device_id = d.id AND j.status = 'pending') AS pending
-       FROM devices d LEFT JOIN users u ON u.id = d.paired_by ORDER BY d.name, d.id`).all();
+       FROM devices d LEFT JOIN users u ON u.id = d.paired_by ${u.role === "service" ? `WHERE d.id IN (${SVC_DEVS})` : ""}
+      ORDER BY d.name, d.id`).all();
   const t = now();
   return json(req, { now: t, devices: r.results.map((d) => ({ ...d, online: t - d.last_seen <= ONLINE_S })) });
 }
@@ -276,10 +310,11 @@ async function unpairDevice(req, env, id) {
 }
 
 // ---------- routes: files + jobs (web) ----------
-async function listFiles(req, env) {
+async function listFiles(req, env, u) {
   const r = await env.DB.prepare(
     `SELECT f.id, f.name, f.size, f.preset, f.sum, f.sum_ok, f.source, f.device_id, f.created_at, u.name AS user_name, d.name AS device_name
        FROM files f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN devices d ON d.id = f.device_id
+      ${u.role === "service" ? `WHERE f.device_id IN (${SVC_DEVS})` : ""}
       ORDER BY f.created_at DESC LIMIT 300`).all();
   return json(req, { files: r.results });
 }
@@ -301,8 +336,9 @@ async function uploadFile(req, env, u, url) {
     .bind(name, data.length, data, preset, c.sum, c.ok, dev, u.id, now()).run();
   return json(req, { ok: true, id: r.meta.last_row_id, name, preset, device_id: dev });
 }
-async function fileBytes(req, env, id) {
-  const f = await env.DB.prepare("SELECT name, data FROM files WHERE id = ?").bind(id).first();
+async function fileBytes(req, env, id, u) {
+  const f = await env.DB.prepare("SELECT name, data FROM files WHERE id = ?" +
+    (u && u.role === "service" ? ` AND device_id IN (${SVC_DEVS})` : "")).bind(id).first();
   if (!f) return fail(req, 404, "not_found");
   return new Response(bytesOf(f.data), { headers: {
     ...cors(req), "Content-Type": "application/octet-stream",
@@ -317,12 +353,13 @@ async function deleteFile(req, env, id) {
   ]);
   return json(req, { ok: true });
 }
-async function listJobs(req, env) {
+async function listJobs(req, env, u) {
   const r = await env.DB.prepare(
     `SELECT j.id, j.device_id, j.kind, j.file_id, j.status, j.note, j.created_at, j.updated_at,
             COALESCE(f.name, NULLIF(j.file_name, '')) AS file_name, (f.id IS NULL) AS file_gone, f.size AS file_size, f.preset AS file_preset, f.sum AS file_sum, f.sum_ok AS file_sum_ok, d.name AS device_name, u.name AS user_name
        FROM jobs j LEFT JOIN files f ON f.id = j.file_id LEFT JOIN devices d ON d.id = j.device_id
-       LEFT JOIN users u ON u.id = j.user_id ORDER BY j.id DESC LIMIT 100`).all();
+       LEFT JOIN users u ON u.id = j.user_id ${u.role === "service" ? `WHERE j.device_id IN (${SVC_DEVS})` : ""}
+      ORDER BY j.id DESC LIMIT 100`).all();
   return json(req, { jobs: r.results });
 }
 async function createJob(req, env, u) {
@@ -438,28 +475,30 @@ async function route(req, env) {
       if (p === "/api/me" && M === "GET") return json(req, { user: u });
       if (p === "/api/password" && M === "POST") return changePass(req, env, u);
 
-      if (p === "/api/devices" && M === "GET") return listDevices(req, env);
+      // reads: every role (service sees only its own area, filtered inside)
+      if (p === "/api/devices" && M === "GET") return listDevices(req, env, u);
       if (p === "/api/devices/pair" && M === "POST") return pairClaim(req, env, u);
+      if (p === "/api/files" && M === "GET") return listFiles(req, env, u);
+      if ((m = p.match(/^\/api\/files\/(\d+)$/)) && M === "GET") return fileBytes(req, env, Number(m[1]), u);
+      if (p === "/api/jobs" && M === "GET") return listJobs(req, env, u);
+
+      // changes: not for service (read only)
+      if (u.role === "service" && /^\/api\/(devices|files|jobs)(\/|$)/.test(p)) return fail(req, 403, "read_only");
       if ((m = p.match(/^\/api\/devices\/([A-Z0-9-]+)$/))) {
         if (M === "POST") return renameDevice(req, env, m[1]);
         if (M === "DELETE") return unpairDevice(req, env, m[1]);
       }
 
-      if (p === "/api/files" && M === "GET") return listFiles(req, env);
       if (p === "/api/files" && M === "POST") return uploadFile(req, env, u, url);
-      if ((m = p.match(/^\/api\/files\/(\d+)$/))) {
-        if (M === "GET") return fileBytes(req, env, Number(m[1]));
-        if (M === "DELETE") return deleteFile(req, env, Number(m[1]));
-      }
+      if ((m = p.match(/^\/api\/files\/(\d+)$/)) && M === "DELETE") return deleteFile(req, env, Number(m[1]));
 
-      if (p === "/api/jobs" && M === "GET") return listJobs(req, env);
       if (p === "/api/jobs" && M === "POST") return createJob(req, env, u);
       if ((m = p.match(/^\/api\/jobs\/(\d+)\/resend$/)) && M === "POST") return resendJob(req, env, Number(m[1]));
       if ((m = p.match(/^\/api\/jobs\/(\d+)$/)) && M === "DELETE") return cancelJob(req, env, Number(m[1]));
 
       if (p.startsWith("/api/admin/")) {
-        if (u.role !== "admin") return fail(req, 403, "admin_only");
-        if (p === "/api/admin/users" && M === "GET") return adminUsers(req, env);
+        if (!canManage(u)) return fail(req, 403, "admin_only");
+        if (p === "/api/admin/users" && M === "GET") return adminUsers(req, env, u);
         if ((m = p.match(/^\/api\/admin\/users\/(\d+)$/))) {
           if (M === "POST") return adminSet(req, env, u, Number(m[1]));
           if (M === "DELETE") return adminDelete(req, env, u, Number(m[1]));

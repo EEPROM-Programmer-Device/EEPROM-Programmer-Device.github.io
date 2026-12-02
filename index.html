@@ -20,6 +20,7 @@
     <img class="mark lg" src="assets/favicon.svg" alt="" width="56" height="56">
     <span class="eyebrow">AHTH · ESP32-S3</span>
     <h1>EEPROM Programmer Device</h1>
+    <span class="ver">Release Version 1.0</span>
     <p class="muted">Pair programmers, send .bin files to them and collect the ones they read.</p>
   </div>
   <section class="panel auth-card">
@@ -41,17 +42,17 @@
     </form>
     <p id="auth-msg" class="msg" role="status"></p>
   </section>
-  <footer class="foot">Developed by Apiwat Kamsiri · Release Version 1.0</footer>
+  <footer class="foot">Developed by Apiwat Kamsiri</footer>
 </main>
 
 <!-- ============ app ============ -->
 <div id="app" hidden>
   <header class="top">
     <div class="top-in">
-      <a class="brand" href="#devices"><img class="mark" src="assets/favicon.svg" alt="" width="26" height="26">EEPROM Programmer</a>
+      <a class="brand" href="#devices"><img class="mark" src="assets/favicon.svg" alt="" width="26" height="26">EEPROM Programmer<span class="ver">Release Version 1.0</span></a>
       <nav class="tabs">
         <a href="#devices" data-view="devices">Devices</a>
-        <a href="#files" data-view="files">Upload Cloud</a>
+        <a href="#files" data-view="files" id="nav-files">Upload Cloud</a>
         <a href="#admin" data-view="admin" id="nav-admin" hidden>Admin</a>
       </nav>
       <div class="me">
@@ -99,7 +100,7 @@
       </form>
       <div class="panel table-wrap">
         <table class="tbl">
-          <thead><tr><th>Name</th><th class="num">Size</th><th>Preset</th><th>Checksum</th><th>Added by</th><th>Added</th><th class="act"></th></tr></thead>
+          <thead><tr><th>Name</th><th class="num">Size</th><th>Address size</th><th>Address checksum</th><th>Checksum</th><th>Added by</th><th>Added</th><th class="act"></th></tr></thead>
           <tbody id="file-rows" class="file-rows"></tbody>
         </table>
       </div>
@@ -120,7 +121,7 @@
       <p class="muted small-note">Files it sent (READ → Send Read to web, File page → Upload) and files edited from them here.</p>
       <div class="panel table-wrap">
         <table class="tbl">
-          <thead><tr><th>Name</th><th class="num">Size</th><th>Preset</th><th>Checksum</th><th>Kind</th><th>Added</th><th class="act"></th></tr></thead>
+          <thead><tr><th>Name</th><th class="num">Size</th><th>Address size</th><th>Address checksum</th><th>Checksum</th><th>Kind</th><th>Added</th><th class="act"></th></tr></thead>
           <tbody id="dv-files" class="file-rows"></tbody>
         </table>
       </div>
@@ -167,7 +168,7 @@
     <section id="v-admin" class="view" hidden>
       <div class="vhead">
         <h2>Users</h2>
-        <p class="muted">Approved users can pair devices and send files. Admins also manage this list.</p>
+        <p class="muted" id="admin-note">Roles: Extra ADMIN · ADMIN · Design · RQA · Service.</p>
       </div>
       <div class="panel table-wrap">
         <table class="tbl">
@@ -176,7 +177,7 @@
         </table>
       </div>
     </section>
-    <footer class="foot app-foot">EEPROM Programmer Device · Release Version 1.0</footer>
+    <footer class="foot app-foot">EEPROM Programmer Device</footer>
   </main>
 </div>
 

@@ -25,7 +25,7 @@ Worker → **Settings → Variables and Secrets → Add** (Type = **Secret**)
 | ชื่อ | ค่า |
 |---|---|
 | `SESSION_SECRET` | ข้อความสุ่มยาวๆ อย่างน้อย 32 ตัว (ห้ามใช้ซ้ำกับ Worker เดิม) |
-| `ADMIN_EMAIL` | อีเมลของแอดมิน (สมัครด้วยอีเมลนี้ = ADMIN + อนุมัติทันที) |
+| `ADMIN_EMAIL` | อีเมลของ Extra ADMIN (มีคนเดียว: สมัครด้วยอีเมลนี้ = Extra ADMIN + อนุมัติทันที, ไม่มีใครเปลี่ยน role ได้) |
 
 กด **Deploy** อีกครั้งหลังตั้งค่า
 

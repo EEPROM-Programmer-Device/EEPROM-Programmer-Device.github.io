@@ -12,6 +12,22 @@ const PRESETS = [
   ["8k", 8, 0], ["16k", 16, 0], ["32k", 32, 0], ["64k", 64, 0], ["128k", 128, 0], ["256k", 256, 0],
 ];
 const presetOf = (name) => PRESETS.find((p) => p[0] === name);
+// roles (the Worker checks every action again; this only hides what a role cannot use)
+const ROLE = { super: ["Extra ADMIN", "green"], admin: ["ADMIN", "cyan"], design: ["Design", "violet"], rqa: ["RQA", "violet"], service: ["Service", "grey"] };
+const RANK = { super: 5, admin: 4, design: 2, rqa: 2, service: 1 };
+const roleName = (r) => (ROLE[r] || [r])[0];
+const rolePill = (r) => `<span class="pill ${(ROLE[r] || [0, "grey"])[1]}">${esc(roleName(r))}</span>`;
+const canEdit = () => !!me && me.role !== "service";              // service = read only
+const canManage = () => !!me && (me.role === "super" || me.role === "admin");
+/* Preset split into 2 table cells: address (chip) size "16 kbit" and checksum address "16A"
+   size: from the file length / checksum address: "none" = preset without SUM, "-" = preset not known */
+function presetCells(f) {
+  const p = presetOf(f.preset);
+  const kbit = f.size % 128 ? 0 : f.size / 128;   // always from the file length (bytes x 8 / 1024), like the checksum comes from the file
+  const sz = kbit ? `${kbit} kbit` : "-";
+  const ck = !p ? `<span class="muted">-</span>` : p[2] ? `<span class="mono">${hex(p[2], 3)}</span>` : `<span class="muted">none</span>`;
+  return `<td class="nowrap"><span class="small">${sz}</span></td><td class="nowrap"><span class="small">${ck}</span></td>`;
+}
 const hex = (n, w) => n.toString(16).toUpperCase().padStart(w, "0");
 /* checksum cell (W5): "AB10h" = SUM bytes stored in the file, red when they do not match the calculated SUM,
    "-" = preset has no SUM (or unknown), "" from the Worker = not worked out yet */
@@ -69,6 +85,8 @@ const ERR = {
   cannot_resend: "Cannot send again (file or device is gone).",
   not_yourself: "You cannot change your own account here.",
   admin_only: "Admins only.",
+  not_allowed: "Your role cannot change this account.",
+  read_only: "Your role (Service) can only look, not change.",
   no_preset: "This file has no preset yet. Open it in Edit, pick the preset and save it first.",
   not_found: "File not found (deleted?).",
 };
@@ -182,14 +200,20 @@ $("#btn-pass").addEventListener("click", () => ask("Change password",
 function showApp() {
   $("#auth").hidden = true;
   $("#app").hidden = false;
-  $("#me-name").textContent = (me.name || me.email) + (me.role === "admin" ? " · admin" : "");
-  $("#nav-admin").hidden = me.role !== "admin";
+  roleUi();
   route();
   api("/api/me").then((r) => {                         // role may have changed since last sign-in
+    const was = me.role;
     me = r.user; store(K_USER, JSON.stringify(me));
-    $("#nav-admin").hidden = me.role !== "admin";
-    $("#me-name").textContent = (me.name || me.email) + (me.role === "admin" ? " · admin" : "");
+    roleUi();
+    if (was !== me.role) route();
   }).catch(() => {});
+}
+function roleUi() {
+  $("#me-name").textContent = (me.name || me.email) + " · " + roleName(me.role);
+  $("#nav-admin").hidden = !canManage();                // Admin tab: Extra ADMIN / ADMIN only
+  $("#nav-files").hidden = !canEdit();                  // service: no Upload Cloud
+  document.body.classList.toggle("ro", !canEdit());
 }
 
 function route() {
@@ -199,12 +223,13 @@ function route() {
   const dm = v.match(/^device-([A-Z0-9-]+)$/);
   if (em) v = "edit";
   else if (dm) { v = "device"; devId = dm[1]; }
-  else if (!["devices", "files", "admin"].includes(v) || (v === "admin" && me.role !== "admin")) v = "devices";
+  else if (!["devices", "files", "admin"].includes(v) || (v === "admin" && !canManage())) v = "devices";
+  if ((v === "files" || v === "edit") && !canEdit()) v = "devices";   // service: read only
   view = v;
   document.querySelectorAll(".view").forEach((s) => (s.hidden = s.id !== "v-" + v));
   setTab(v === "device" ? "devices" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
   stopTimer();
-  if (em) { openEditor(Number(em[1])); return; }        // editor: no auto refresh (it would reset typing)
+  if (v === "edit") { openEditor(Number(em[1])); return; }        // editor: no auto refresh (it would reset typing)
   refresh();
   if (v !== "admin") timer = setInterval(() => { if (!document.hidden && !$("#dlg").open) refresh(); }, REFRESH_MS);
 }
@@ -260,9 +285,9 @@ async function loadDevices() {
         <dt>Waiting</dt><dd>${d.pending ? `<span class="pill amber">${d.pending} file${d.pending > 1 ? "s" : ""} to accept</span>` : "nothing"}</dd>
       </dl>
       <div class="dev-btns">
-        <a class="btn sm primary" href="#device-${esc(d.id)}">Open</a>
+        <a class="btn sm primary" href="#device-${esc(d.id)}">Open</a>${canEdit() ? `
         <button class="btn sm" data-rename="${esc(d.id)}" type="button">Rename</button>
-        <button class="btn sm danger" data-unpair="${esc(d.id)}" type="button">Unpair</button>
+        <button class="btn sm danger" data-unpair="${esc(d.id)}" type="button">Unpair</button>` : ""}
       </div>
     </article>`).join("") + gone.map((id) => `
     <article class="panel dev gone">
@@ -329,7 +354,7 @@ async function loadDevice() {
       <dt>Paired by</dt><dd>${esc(d.paired_by_name || d.paired_by_email || "-")} · ${esc(when(d.paired_at))}</dd>
       <dt>Waiting</dt><dd>${d.pending ? `<span class="pill amber">${d.pending} file${d.pending > 1 ? "s" : ""} to accept</span>` : "nothing"}</dd>`
     : `<dt>Status</dt><dd>Not paired. Its files are kept here. Pair it again (Devices → Pair) to send files to it.</dd>`;
-  $("#dv-btns").innerHTML = d ? `
+  $("#dv-btns").innerHTML = d && canEdit() ? `
       <button class="btn primary" data-dv="send" type="button">Send an uploaded file</button>
       <button class="btn" data-dv="rename" type="button">Rename</button>
       <button class="btn danger" data-dv="unpair" type="button">Unpair</button>` : "";
@@ -344,7 +369,7 @@ async function loadDevice() {
       <td><span class="pill ${c}">${esc(t)}</span>${j.note ? ` <span class="small">${esc(j.note)}</span>` : ""}</td>
       <td class="small">${esc(j.user_name || "-")}</td>
       <td class="small">${esc(ago(j.updated_at))}</td>
-      <td class="act">${j.status === "pending" ? `<button class="btn sm" data-cancel="${j.id}" type="button">Cancel</button>` : ""}${again ? `<button class="btn sm" data-again="${j.id}" type="button">Send again</button>` : ""}</td>
+      <td class="act">${!canEdit() ? "" : j.status === "pending" ? `<button class="btn sm" data-cancel="${j.id}" type="button">Cancel</button>` : ""}${again && canEdit() ? `<button class="btn sm" data-again="${j.id}" type="button">Send again</button>` : ""}</td>
     </tr>`;
   }).join("") : `<tr><td colspan="6" class="empty">Nothing sent to this device yet.</td></tr>`;
 }
@@ -383,22 +408,23 @@ function sendComputerFile(d) {
 // ---------- file tables (Upload Cloud page + device page) ----------
 /* mode "computer": 4th column = who uploaded / mode "device": 4th column = sent by the device or edited here */
 function fileRows(list, mode) {
-  if (!list.length) return `<tr><td colspan="7" class="empty">${mode === "computer"
+  if (!list.length) return `<tr><td colspan="8" class="empty">${mode === "computer"
     ? "No uploaded files yet. Upload a .bin above."
     : "No files from this device yet. On the device: EEPROM page → M → Send Read to web, or File page → Upload."}</td></tr>`;
   return list.map((f) => `
     <tr>
       <td class="name">${esc(f.name)}</td>
       <td class="num">${esc(size(f.size))}</td>
-      <td class="nowrap"><span class="small">${esc(f.preset || "-")}</span></td>
+      ${presetCells(f)}
       <td class="nowrap">${sumCell(f.sum, f.sum_ok)}</td>
       <td>${mode === "computer" ? `<span class="small">${esc(f.user_name || "-")}</span>`
         : f.source === "device" ? `<span class="pill cyan">from device</span>`
         : `<span class="pill violet">edited</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
       <td class="small">${esc(when(f.created_at))}</td>
       <td class="act">
-        <a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button>${mode === "computer" ? ""
-          : `<button class="btn sm" data-cp="${f.id}" type="button" title="Copy to Upload Cloud so it can be sent to any device">To Upload Cloud</button>`}<button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>
+        ${!canEdit() ? `<button class="btn sm" data-dl="${f.id}" type="button">Download</button>`
+          : `<a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button>${mode === "computer" ? ""
+          : `<button class="btn sm" data-cp="${f.id}" type="button" title="Copy to Upload Cloud so it can be sent to any device">To Upload Cloud</button>`}<button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>`}
       </td>
     </tr>`).join("");
 }
@@ -741,39 +767,64 @@ window.addEventListener("beforeunload", (ev) => { if (ed && ed.chg.size) { ev.pr
 // ---------- admin ----------
 let users = [];
 const USTATE = { approved: "green", pending: "amber", rejected: "red" };
+let assignable = [];                             // roles I may give (from the Worker): super = admin..service, admin = design..service
+const roleOpts = (cur) => assignable.map((r) => `<option value="${r}"${r === cur ? " selected" : ""}>${esc(roleName(r))}</option>`).join("");
 async function loadUsers() {
-  users = (await api("/api/admin/users")).users;
+  const r = await api("/api/admin/users");
+  users = r.users; assignable = r.assignable || [];
+  $("#admin-note").textContent = canManage()
+    ? (me.role === "super" ? "You can change everyone's role and approve, block or delete any account."
+                           : "You can approve new accounts and change, block or delete Design, RQA and Service users.")
+    : "View only. Ask an ADMIN to change roles.";
   $("#user-rows").innerHTML = users.map((u) => {
     const self = u.id === me.id;
+    const mine = canManage() && !self && u.role !== "super" && (RANK[u.role] || 0) < (RANK[me.role] || 0);   // lower role = I may change it
     const btn = (attr, txt, cls = "") => `<button class="btn sm ${cls}" ${attr}="${u.id}" type="button">${txt}</button>`;
     let act = "";
-    if (!self) {
+    if (mine) {
       if (u.status !== "approved") act += btn("data-approve", "Approve");
       if (u.status !== "rejected") act += btn("data-reject", u.status === "pending" ? "Reject" : "Block");
-      if (u.status === "approved") act += btn("data-role", u.role === "admin" ? "Make user" : "Make admin");
       act += btn("data-udel", "Delete", "danger");
     }
+    const role = mine && u.status === "approved"
+      ? `<select class="role-sel" data-urole="${u.id}" aria-label="Role of ${esc(u.email)}">${roleOpts(u.role)}</select>`
+      : rolePill(u.role);
     return `<tr>
       <td>${esc(u.name || "-")}${self ? ' <span class="small">(you)</span>' : ""}</td>
       <td class="name">${esc(u.email)}</td>
       <td><span class="pill ${USTATE[u.status] || "grey"}">${esc(u.status)}</span></td>
-      <td>${u.role === "admin" ? '<span class="pill cyan">admin</span>' : '<span class="small">user</span>'}</td>
+      <td>${role}</td>
       <td class="small">${esc(when(u.created_at))}</td>
       <td class="act">${act}</td>
     </tr>`;
   }).join("");
 }
+$("#user-rows").addEventListener("change", async (ev) => {
+  const s = ev.target.closest("select[data-urole]");
+  if (!s) return;
+  const u = users.find((x) => x.id === Number(s.dataset.urole));
+  try { await api("/api/admin/users/" + u.id, { method: "POST", json: { role: s.value } }); toast(`${u.name || u.email}: ${roleName(s.value)}`); }
+  catch (e) { toast(errText(e), true); }
+  refresh();
+});
 
 $("#user-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
-  const id = Number(b.dataset.approve || b.dataset.reject || b.dataset.role || b.dataset.udel);
+  const id = Number(b.dataset.approve || b.dataset.reject || b.dataset.udel);
   const u = users.find((x) => x.id === id);
   if (!u) return;
   try {
-    if (b.dataset.approve) await api("/api/admin/users/" + id, { method: "POST", json: { status: "approved" } });
+    if (b.dataset.approve) {                         // approve = pick the role at the same time (default Service)
+      const ok = await ask("Approve " + (u.name || u.email), `<p class="mono">${esc(u.email)}</p>
+        <label class="form">Role<select name="role">${roleOpts("service")}</select></label><p id="dlg-msg" class="msg"></p>`,
+        { ok: "Approve", onOk: async (f) => {
+          try { await api("/api/admin/users/" + id, { method: "POST", json: { status: "approved", role: f.role.value } }); return ""; }
+          catch (e) { return errText(e); }
+        } });
+      if (!ok) return;
+    }
     if (b.dataset.reject) await api("/api/admin/users/" + id, { method: "POST", json: { status: "rejected" } });
-    if (b.dataset.role) await api("/api/admin/users/" + id, { method: "POST", json: { role: u.role === "admin" ? "user" : "admin" } });
     if (b.dataset.udel) {
       const yes = await ask("Delete user?", `<p>${esc(u.name || "")} <span class="mono">${esc(u.email)}</span></p><p class="muted">The account is removed. They can register again later.</p>`, { ok: "Delete", danger: true });
       if (!yes) return;

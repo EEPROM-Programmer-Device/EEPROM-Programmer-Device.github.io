@@ -74,6 +74,9 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
   display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .brand { font: 700 16px var(--f-disp); color: var(--head); text-decoration: none; display: inline-flex; align-items: center; gap: 10px; }
+.brand .ver, .auth-head .ver { font: 500 11px var(--f-body); color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 2px 8px; letter-spacing: .02em; white-space: nowrap; }
+.auth-head .ver { align-self: flex-start; }
+.role-sel { padding: 3px 8px; font-size: 13px; border-radius: 8px; }
 .mark { width: 26px; height: 26px; flex: none; display: block; }
 .mark.lg { width: 56px; height: 56px; margin: 0 0 4px; filter: drop-shadow(0 0 18px rgba(54,241,160,.25)); }
 .tabs { display: flex; gap: 4px; flex: 1; }

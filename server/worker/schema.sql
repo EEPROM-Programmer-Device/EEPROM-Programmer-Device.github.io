@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   email      TEXT    NOT NULL UNIQUE,          -- lower case
   name       TEXT    NOT NULL DEFAULT '',
   pass       TEXT    NOT NULL,                 -- pbkdf2$<iter>$<salt b64>$<hash b64>
-  role       TEXT    NOT NULL DEFAULT 'user',  -- user | admin
+  role       TEXT    NOT NULL DEFAULT 'service',  -- super (Extra ADMIN = ADMIN_EMAIL) | admin | design | rqa | service
   status     TEXT    NOT NULL DEFAULT 'pending', -- pending | approved | rejected
   created_at INTEGER NOT NULL
 );
