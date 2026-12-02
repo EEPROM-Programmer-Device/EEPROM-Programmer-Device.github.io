@@ -61,6 +61,7 @@ function rpValue(P, s, b, i) {
 
 /* ---------- SVG graph ---------- */
 const RPG = { W: 1180, H: 430, L: 46, R: 200, T: 16, B: 46 };
+const RP_AX = 'font-size="10" font-family="Tahoma, Arial, sans-serif" fill="#222"';
 function rpSym(sym, x, y, c) {
   const k = 3.6;
   switch (sym) {
@@ -85,16 +86,16 @@ function rpGraph(P, g, b, n) {
   // grid + axes
   for (let v = y0; v <= y1 + 1e-9; v += g.yStep) {
     out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}" stroke="#d9d9d9" stroke-width="0.6"/>`,
-      `<text x="${L - 6}" y="${Y(v) + 3.5}" text-anchor="end" class="rp-ax">${v}</text>`);
+      `<text x="${L - 6}" y="${Y(v) + 3.5}" text-anchor="end" ${RP_AX}>${v}</text>`);
   }
   const per = P.log.perDay || 12, days = P.log.days || Math.round(pts / per);
   for (let d = 1; d <= days; d++) {                       // day d = indices (d-1)*per .. d*per-1
     const xa = X((d - 1) * per - 0.5), xc = X((d - 1) * per + per / 2 - 0.5);
     out.push(`<line x1="${xa}" x2="${xa}" y1="${T + ph}" y2="${T + ph + 5}" stroke="#555" stroke-width="0.6"/>`,
-      `<text x="${xc}" y="${T + ph + 16}" text-anchor="middle" class="rp-ax">${d}</text>`);
+      `<text x="${xc}" y="${T + ph + 16}" text-anchor="middle" ${RP_AX}>${d}</text>`);
   }
   out.push(`<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#000" stroke-width="0.8"/>`,
-    `<text x="${L + pw / 2}" y="${H - 8}" text-anchor="middle" class="rp-ax">${esc(P.log.label || "")}</text>`);
+    `<text x="${L + pw / 2}" y="${H - 8}" text-anchor="middle" ${RP_AX}>${esc(P.log.label || "")}</text>`);
   for (const lv of g.levels || []) {
     out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(lv.y)}" y2="${Y(lv.y)}" stroke="${lv.color}" stroke-width="1" ${lv.dash ? 'stroke-dasharray="5 4"' : ""}/>`);
     lab.push([lv.y, lv.label, lv.color]);
@@ -148,7 +149,7 @@ function rpGraph(P, g, b, n) {
     let py = Y(Math.min(y1, Math.max(y0, y))) + 3.5;
     if (py < last + 10) py = last + 10;
     last = py;
-    out.push(`<text x="${L + pw + 6}" y="${py}" class="rp-lb" fill="${c}">${esc(t)}</text>`);
+    out.push(`<text x="${L + pw + 6}" y="${py}" font-size="9.5" font-family="Tahoma, Arial, sans-serif" fill="${c}">${esc(t)}</text>`);
   }
   return `<div class="rp-graph"><div class="rp-legend">${leg.join("")}</div>
     <svg viewBox="0 0 ${W} ${H}" class="rp-svg" role="img" aria-label="${esc(g.title)}">${out.join("")}</svg></div>`;
@@ -161,34 +162,40 @@ function rpTable(head, rows, cls = "") {
 }
 const rpVer = (b, a) => `V${String(b[rpN(a)]).padStart(2, "0")}R${String(b[rpN(a) + 1]).padStart(2, "0")}`;   // V55R08
 
+/* layout = the ADC Excel report (KitchenRoom PDF): page 1 header + tables + graph 1, page 2 graphs 2-3, page 3 error + cooling tables.
+   each .rp-page is one A4 landscape page in the PDF */
+const rpDate = (ts) => { const d = new Date(ts * 1000), p = (v) => String(v).padStart(2, "0");
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 function rpRender(P, b, info) {
   const n = Math.min(b[rpN(P.log.count)], P.log.points);
-  const h = [];
-  // header
+  const pg1 = [], pg2 = [], pg3 = [];
   const sw = (P.software || []).map((s) => [esc(s.name), rpStock(b, s.stock), rpVer(b, s.para), rpVer(b, s.core)]);
-  h.push(`<div class="rp-top">
-    <div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name : "Unknown")}</b></div>
-    <div class="rp-meta">${esc(info.file.name)}<br>Read ${esc(when(info.file.created_at))} · ${n} / ${P.log.points} records</div></div>`);
-  h.push(`<div class="rp-row">${rpTable(["Software", "Stock number", "Parameter version", "Core version"], sw)}`);
+  pg1.push(`<div class="rp-hdr">
+      <div class="rp-prog">EEPROM Programmer Device · Release Version 1.0</div>
+      <div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name.replace(/\s+/g, "_") : "Unknown")}</b></div>
+      <div class="rp-date">${rpDate(info.file.created_at)}</div></div>`);
+  pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>SKU</th><td id="rp-sku-cell">${esc(info.sku)}</td></tr></tbody></table>`);
+  pg1.push(`<table class="rp-tbl rp-sw"><thead><tr><th>Software</th><th>Stock number</th><th>Parameter version</th><th>Core version</th></tr></thead>
+    <tbody>${sw.map((r) => `<tr><th>${r[0]}</th><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("")}</tbody></table>`);
   if (P.history) {
     const hs = P.history, rows = [];
     for (let i = 0; i < hs.n; i++) {
       const code = hex(b[rpN(hs.code) + i], 2);
-      rows.push([["Last", "2", "3", "Oldest"][i] || String(i + 1), code, esc(hs.names?.[code] || "Unknown code"), b[rpN(hs.days) + i] + " Days"]);
+      rows.push(`<tr><th>${["Last", "2", "3", "Oldest"][i] || i + 1}</th><td>${code}</td><td>${esc(hs.names?.[code] || "Unknown code")}</td><td>${b[rpN(hs.days) + i]} Days</td></tr>`);
     }
-    h.push(rpTable(["History", "Code", "Failure history", "Elapse"], rows));
+    pg1.push(`<table class="rp-tbl rp-hist"><thead><tr><th>History</th><th>Code</th><th>Failure history</th><th>Elapse</th></tr></thead><tbody>${rows.join("")}</tbody></table>`);
   }
-  h.push(`</div>`);
-  if (P.counters) h.push(rpTable(["Counter", "Value"], P.counters.map((c) => [esc(c.name), (rpWord(b, rpN(c.addr)) * (c.mul || 1)).toLocaleString() + " " + esc(c.unit || "")]), "rp-cnt"));
-  for (const g of P.graphs || []) h.push(`<h3 class="rp-h">${esc(g.title)}</h3>` + rpGraph(P, g, b, n));
+  if (P.counters) pg1.push(`<table class="rp-tbl rp-cnt"><tbody>${P.counters.map((c) =>
+    `<tr><th>${esc(c.name)}</th><td>${rpWord(b, rpN(c.addr)) * (c.mul || 1)} ${esc(c.unit || "")}</td></tr>`).join("")}</tbody></table>`);
+  (P.graphs || []).forEach((g, i) => (i === 0 ? pg1 : pg2).push(rpGraph(P, g, b, n)));
   if (P.errors) {
     const e = P.errors;
-    h.push(`<h3 class="rp-h">Passed days & total frequency</h3>` + rpTable(["Error", "Day from 1st", "Day from last", "Total frequency"],
-      e.names.map((nm, i) => [esc(nm), rpWord(b, rpN(e.first) + 2 * i), rpWord(b, rpN(e.last) + 2 * i), rpWord(b, rpN(e.count) + 2 * i)]), "rp-err"));
+    pg3.push(`<table class="rp-tbl rp-err"><thead><tr><th>Passed days &amp; total frequency</th><th>Day from 1st</th><th>Day from last</th><th>Total frequency</th></tr></thead>
+      <tbody>${e.names.map((nm, i) => `<tr><th>${esc(nm)}</th><td>${rpWord(b, rpN(e.first) + 2 * i)}</td><td>${rpWord(b, rpN(e.last) + 2 * i)}</td><td>${rpWord(b, rpN(e.count) + 2 * i)}</td></tr>`).join("")}</tbody></table>`);
   }
+  const h = pg3;
   if (P.cooling) {
     const c = P.cooling, per = 7;
-    h.push(`<h3 class="rp-h">${esc(c.title || "Cooling")}</h3>`);
     for (let blk = 0; blk * per < c.days; blk++) {
       const ds = []; for (let d = Math.min(c.days, (blk + 1) * per); d > blk * per; d--) ds.push(d);
       const head = `<tr><th rowspan="2">${esc(c.title || "Cooling")}</th>${ds.map((d) => `<th colspan="2">${d} Days ago</th>`).join("")}</tr>
@@ -199,7 +206,7 @@ function rpRender(P, b, info) {
       h.push(`<table class="rp-tbl rp-cool"><thead>${head}</thead><tbody>${body}</tbody></table>`);
     }
   }
-  return h.join("");
+  return [pg1, pg2, pg3].filter((p) => p.length).map((p) => `<div class="rp-page">${p.join("")}</div>`).join("");
 }
 
 /* ---------- view #report-<file id> ---------- */
@@ -217,6 +224,7 @@ async function openReport(id) {
     $("#rp-back").href = "#" + RP.kind;
     $("#rp-back").textContent = "← " + RP_KIND_NAME[RP.kind];
     $("#rp-title").textContent = f.name;
+    $("#rp-sku").value = f.name.replace(/\.bin$/i, "");          // SKU in the report header (editable, also the PDF file name)
     const sel = $("#rp-model");
     const kind = RP.kind;
     sel.innerHTML = `<option value="">Model: auto</option>` + RP.models.filter((m) => m.kind === kind)
@@ -241,14 +249,42 @@ async function reportDraw() {
   if (!base || !base.series) { box.innerHTML = ""; msg(msgEl, `Family ${fam.name} has no published profile yet.`, "warn"); return; }
   const P = rpMerge(base, m.overrides || {});
   msg(msgEl, fam.profile && Object.keys(fam.profile).length ? "" : `Family ${fam.name} is not published: showing its draft.`, fam.profile && Object.keys(fam.profile).length ? "" : "warn");
-  box.innerHTML = rpRender(P, b, { file: RP.file, model: m });
+  RP.model = m;
+  box.innerHTML = rpRender(P, b, { file: RP.file, model: m, sku: $("#rp-sku").value });
 }
 $("#rp-model").addEventListener("change", () => reportDraw().catch((e) => toast(errText(e), true)));
-$("#rp-print").addEventListener("click", () => {
-  const t = document.title;
-  document.title = (RP.file ? RP.file.name.replace(/\.bin$/i, "") : "report") + "_report";   // = suggested PDF file name
-  window.print();
-  setTimeout(() => { document.title = t; }, 1000);
+$("#rp-sku").addEventListener("input", (ev) => { const c = $("#rp-sku-cell"); if (c) c.textContent = ev.target.value; });
+
+/* ---------- Download PDF: each .rp-page -> image -> one A4 landscape page (html2canvas + jsPDF from cdnjs, loaded on first use) ---------- */
+const RP_LIBS = ["https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"];
+function rpScript(src) {
+  return new Promise((ok, bad) => {
+    if (document.querySelector(`script[src="${src}"]`)) return ok();
+    const s = document.createElement("script");
+    s.src = src; s.onload = ok; s.onerror = () => bad(new Error("Cannot load " + src.split("/")[5]));
+    document.head.appendChild(s);
+  });
+}
+$("#rp-print").addEventListener("click", async () => {
+  const pages = document.querySelectorAll("#rp-paper .rp-page"), btn = $("#rp-print");
+  if (!pages.length) return toast("No report to save", true);
+  btn.disabled = true; btn.textContent = "Making PDF…";
+  try {
+    for (const s of RP_LIBS) await rpScript(s);
+    const pdf = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+    const PW = 297, PH = 210, M = 7;
+    for (let i = 0; i < pages.length; i++) {
+      const cv = await window.html2canvas(pages[i], { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false });
+      const r = Math.min((PW - 2 * M) / cv.width, (PH - 2 * M) / cv.height);
+      if (i) pdf.addPage();
+      pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", (PW - cv.width * r) / 2, M, cv.width * r, cv.height * r);
+    }
+    const sku = $("#rp-sku").value.trim().replace(/[^\w.-]+/g, "_");
+    const d = new Date(RP.file.created_at * 1000), p = (v) => String(v).padStart(2, "0");
+    pdf.save(`${sku || (RP.model ? RP.model.name.replace(/\s+/g, "_") : "report")}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.pdf`);
+  } catch (e) { toast(e.message || String(e), true); }
+  finally { btn.disabled = false; btn.textContent = "Download PDF"; }
 });
 
 /* ---------- Admin: import / export report profiles (until the Models tab exists) ---------- */
