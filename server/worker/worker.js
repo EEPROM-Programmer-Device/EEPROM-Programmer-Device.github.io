@@ -27,6 +27,9 @@
 //        (files.device_id NULL = computer file); jobs.file_name keeps the name after the file is deleted
 //   GET  /api/admin/users (super / admin only)
 //   POST /api/admin/users/:id {status?, role?}   DELETE /api/admin/users/:id   (super / admin, lower roles only)
+//   (R1) report profiles: GET /api/rp/families, /api/rp/families/:id, /api/rp/models (everyone)
+//        super / admin: POST /api/rp/families {kind,name,profile} | PUT /api/rp/families/:id {name?, draft} | DELETE | POST .../publish
+//        GET .../versions | POST .../revert {version} | POST /api/rp/models | PUT/DELETE /api/rp/models/:id | GET /api/rp/export | POST /api/rp/import
 
 const ALLOWED_ORIGINS = [
   "https://eeprom-programmer-device.github.io",
@@ -151,6 +154,13 @@ async function ensureSchema(env) {
   await env.DB.prepare("UPDATE users SET role = 'design' WHERE role = 'user'").run();
   await env.DB.prepare("UPDATE users SET role = 'admin' WHERE role = 'super' AND email <> ?").bind(superEmail(env)).run();
   if (superEmail(env)) await env.DB.prepare("UPDATE users SET role = 'super' WHERE email = ?").bind(superEmail(env)).run();
+  // R1 (2026-12-02): report profiles. family = EEPROM map + how to decode / draw (JSON), model = id read from the chip -> family
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_families (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL,
+    profile TEXT NOT NULL DEFAULT '{}', draft TEXT, version INTEGER NOT NULL DEFAULT 0, updated_by INTEGER, updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(kind, name))`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_family_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, family_id INTEGER NOT NULL, version INTEGER NOT NULL,
+    profile TEXT NOT NULL, user_id INTEGER, created_at INTEGER NOT NULL)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_models (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL,
+    family_id INTEGER NOT NULL, overrides TEXT NOT NULL DEFAULT '{}', user_id INTEGER, updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(kind, key))`).run();
   schemaOk = true;
 }
 
@@ -266,6 +276,149 @@ async function adminDelete(req, env, u, id) {
   if (err) return err;
   await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id).run();
   return json(req, { ok: true });
+}
+
+// ---------- routes: report profiles (R1) ----------
+// kind: adc | pwrs / model key: ADC = stock no. 5 digits, PWRs = EEPROM drawing no. (HH0009122B)
+const RP_KINDS = ["adc", "pwrs"];
+const RP_MAX = 200000;                                  // largest profile JSON (bytes)
+function rpJson(v) {                                    // object or JSON text -> canonical text, null = bad
+  try {
+    const o = typeof v === "string" ? JSON.parse(v) : v;
+    if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+    const t = JSON.stringify(o);
+    return t.length <= RP_MAX ? t : null;
+  } catch { return null; }
+}
+const rpKey = (kind, k) => (kind === "adc" ? String(k || "").replace(/\D/g, "").slice(0, 5) : String(k || "").trim().toUpperCase().slice(0, 20));
+const rpKeyOk = (kind, k) => (kind === "adc" ? /^\d{5}$/.test(k) : /^[A-Z0-9]{4,20}$/.test(k));
+async function rpFamilies(req, env) {
+  const r = await env.DB.prepare(`SELECT f.id, f.kind, f.name, f.version, (f.draft IS NOT NULL) AS has_draft, f.updated_at, u.name AS updated_by_name,
+      (SELECT COUNT(*) FROM rp_models m WHERE m.family_id = f.id) AS models
+     FROM rp_families f LEFT JOIN users u ON u.id = f.updated_by ORDER BY f.kind, f.name`).all();
+  return json(req, { families: r.results });
+}
+async function rpFamily(req, env, id) {
+  const f = await env.DB.prepare("SELECT id, kind, name, profile, draft, version, updated_at FROM rp_families WHERE id = ?").bind(id).first();
+  if (!f) return fail(req, 404, "not_found");
+  return json(req, { family: { ...f, profile: JSON.parse(f.profile), draft: f.draft ? JSON.parse(f.draft) : null } });
+}
+async function rpFamilyCreate(req, env, u) {
+  const b = await body(req);
+  const kind = String(b.kind || ""), name = String(b.name || "").trim().slice(0, 40);
+  const prof = rpJson(b.profile || {});
+  if (!RP_KINDS.includes(kind) || !name || !prof) return fail(req, 400, "bad_request");
+  if (await env.DB.prepare("SELECT id FROM rp_families WHERE kind = ? AND name = ?").bind(kind, name).first()) return fail(req, 409, "name_taken");
+  const r = await env.DB.prepare("INSERT INTO rp_families (kind, name, profile, draft, version, updated_by, updated_at) VALUES (?, ?, '{}', ?, 0, ?, ?)")
+    .bind(kind, name, prof, u.id, now()).run();
+  return json(req, { ok: true, id: r.meta.last_row_id });
+}
+async function rpFamilySave(req, env, u, id) {          // save draft (and / or rename); published profile stays until Publish
+  const b = await body(req);
+  const f = await env.DB.prepare("SELECT id, kind FROM rp_families WHERE id = ?").bind(id).first();
+  if (!f) return fail(req, 404, "not_found");
+  if (b.name !== undefined) {
+    const name = String(b.name).trim().slice(0, 40);
+    if (!name) return fail(req, 400, "empty_name");
+    if (await env.DB.prepare("SELECT id FROM rp_families WHERE kind = ? AND name = ? AND id <> ?").bind(f.kind, name, id).first()) return fail(req, 409, "name_taken");
+    await env.DB.prepare("UPDATE rp_families SET name = ? WHERE id = ?").bind(name, id).run();
+  }
+  if (b.draft !== undefined) {
+    const d = b.draft === null ? null : rpJson(b.draft);
+    if (b.draft !== null && !d) return fail(req, 400, "bad_profile");
+    await env.DB.prepare("UPDATE rp_families SET draft = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(d, u.id, now(), id).run();
+  }
+  return json(req, { ok: true });
+}
+async function rpPublish(req, env, u, id) {              // draft -> profile, version + 1, keep a copy in the history
+  const f = await env.DB.prepare("SELECT draft, version FROM rp_families WHERE id = ?").bind(id).first();
+  if (!f) return fail(req, 404, "not_found");
+  if (!f.draft) return fail(req, 409, "no_draft");
+  const v = f.version + 1, t = now();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE rp_families SET profile = draft, draft = NULL, version = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(v, u.id, t, id),
+    env.DB.prepare("INSERT INTO rp_family_versions (family_id, version, profile, user_id, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, v, f.draft, u.id, t),
+  ]);
+  return json(req, { ok: true, version: v });
+}
+async function rpVersions(req, env, id) {
+  const r = await env.DB.prepare(`SELECT v.version, v.created_at, u.name AS user_name, LENGTH(v.profile) AS size FROM rp_family_versions v
+     LEFT JOIN users u ON u.id = v.user_id WHERE v.family_id = ? ORDER BY v.version DESC LIMIT 100`).bind(id).all();
+  return json(req, { versions: r.results });
+}
+async function rpRevert(req, env, u, id) {               // an old version becomes the draft (Publish to use it)
+  const v = Number((await body(req)).version);
+  const r = await env.DB.prepare("SELECT profile FROM rp_family_versions WHERE family_id = ? AND version = ?").bind(id, v).first();
+  if (!r) return fail(req, 404, "not_found");
+  await env.DB.prepare("UPDATE rp_families SET draft = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(r.profile, u.id, now(), id).run();
+  return json(req, { ok: true });
+}
+async function rpFamilyDelete(req, env, id) {
+  if (await env.DB.prepare("SELECT id FROM rp_models WHERE family_id = ? LIMIT 1").bind(id).first()) return fail(req, 409, "family_in_use");
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM rp_family_versions WHERE family_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM rp_families WHERE id = ?").bind(id),
+  ]);
+  return json(req, { ok: true });
+}
+async function rpModels(req, env) {
+  const r = await env.DB.prepare(`SELECT m.id, m.kind, m.key, m.name, m.family_id, f.name AS family_name, m.overrides, m.updated_at, u.name AS user_name
+     FROM rp_models m LEFT JOIN rp_families f ON f.id = m.family_id LEFT JOIN users u ON u.id = m.user_id ORDER BY m.kind, m.key`).all();
+  return json(req, { models: r.results.map((m) => ({ ...m, overrides: JSON.parse(m.overrides || "{}") })) });
+}
+async function rpModelSave(req, env, u, id) {            // id 0 = new
+  const b = await body(req);
+  const kind = String(b.kind || ""), key = rpKey(kind, b.key), name = String(b.name || "").trim().slice(0, 60);
+  const fam = Number(b.family_id), ov = rpJson(b.overrides || {});
+  if (!RP_KINDS.includes(kind) || !rpKeyOk(kind, key) || !name || !ov) return fail(req, 400, "bad_request");
+  const f = await env.DB.prepare("SELECT kind FROM rp_families WHERE id = ?").bind(fam).first();
+  if (!f || f.kind !== kind) return fail(req, 400, "bad_family");
+  const dup = await env.DB.prepare("SELECT id FROM rp_models WHERE kind = ? AND key = ? AND id <> ?").bind(kind, key, id).first();
+  if (dup) return fail(req, 409, "key_taken");
+  if (id) {
+    const r = await env.DB.prepare("UPDATE rp_models SET kind = ?, key = ?, name = ?, family_id = ?, overrides = ?, user_id = ?, updated_at = ? WHERE id = ?")
+      .bind(kind, key, name, fam, ov, u.id, now(), id).run();
+    return r.meta.changes ? json(req, { ok: true, id }) : fail(req, 404, "not_found");
+  }
+  const r = await env.DB.prepare("INSERT INTO rp_models (kind, key, name, family_id, overrides, user_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(kind, key, name, fam, ov, u.id, now()).run();
+  return json(req, { ok: true, id: r.meta.last_row_id });
+}
+async function rpModelDelete(req, env, id) {
+  await env.DB.prepare("DELETE FROM rp_models WHERE id = ?").bind(id).run();
+  return json(req, { ok: true });
+}
+/* bundle {families: [{kind, name, profile}], models: [{kind, key, name, family}]} (family = family name)
+   import: a family with the same kind + name gets the profile as its draft (Publish to use), a new one is created as draft; models are upserted by kind + key */
+async function rpExport(req, env) {
+  const fs = (await env.DB.prepare("SELECT id, kind, name, profile, draft FROM rp_families ORDER BY kind, name").all()).results;
+  const ms = (await env.DB.prepare("SELECT m.kind, m.key, m.name, f.name AS family, m.overrides FROM rp_models m JOIN rp_families f ON f.id = m.family_id ORDER BY m.kind, m.key").all()).results;
+  return json(req, { format: "epd-report-profiles", version: 1,
+    families: fs.map((f) => ({ kind: f.kind, name: f.name, profile: JSON.parse(f.draft || f.profile) })),
+    models: ms.map((m) => ({ kind: m.kind, key: m.key, name: m.name, family: m.family, overrides: JSON.parse(m.overrides || "{}") })) });
+}
+async function rpImport(req, env, u) {
+  const b = await body(req);
+  const fams = Array.isArray(b.families) ? b.families : [], mods = Array.isArray(b.models) ? b.models : [];
+  if (fams.length > 200 || mods.length > 2000) return fail(req, 400, "too_big");
+  const out = { families_new: 0, families_draft: 0, models: 0, skipped: [] };
+  for (const f of fams) {
+    const kind = String(f.kind || ""), name = String(f.name || "").trim().slice(0, 40), prof = rpJson(f.profile || {});
+    if (!RP_KINDS.includes(kind) || !name || !prof) { out.skipped.push("family " + name); continue; }
+    const ex = await env.DB.prepare("SELECT id FROM rp_families WHERE kind = ? AND name = ?").bind(kind, name).first();
+    if (ex) { await env.DB.prepare("UPDATE rp_families SET draft = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(prof, u.id, now(), ex.id).run(); out.families_draft++; }
+    else { await env.DB.prepare("INSERT INTO rp_families (kind, name, profile, draft, version, updated_by, updated_at) VALUES (?, ?, '{}', ?, 0, ?, ?)").bind(kind, name, prof, u.id, now()).run(); out.families_new++; }
+  }
+  for (const m of mods) {
+    const kind = String(m.kind || ""), key = rpKey(kind, m.key), name = String(m.name || "").trim().slice(0, 60), ov = rpJson(m.overrides || {});
+    const f = await env.DB.prepare("SELECT id FROM rp_families WHERE kind = ? AND name = ?").bind(kind, String(m.family || "")).first();
+    if (!RP_KINDS.includes(kind) || !rpKeyOk(kind, key) || !name || !ov || !f) { out.skipped.push("model " + key); continue; }
+    await env.DB.prepare(`INSERT INTO rp_models (kind, key, name, family_id, overrides, user_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(kind, key) DO UPDATE SET name = excluded.name, family_id = excluded.family_id, overrides = excluded.overrides, user_id = excluded.user_id, updated_at = excluded.updated_at`)
+      .bind(kind, key, name, f.id, ov, u.id, now()).run();
+    out.models++;
+  }
+  return json(req, { ok: true, ...out });
 }
 
 // ---------- routes: devices (web) ----------
@@ -481,6 +634,30 @@ async function route(req, env) {
       if (p === "/api/files" && M === "GET") return listFiles(req, env, u);
       if ((m = p.match(/^\/api\/files\/(\d+)$/)) && M === "GET") return fileBytes(req, env, Number(m[1]), u);
       if (p === "/api/jobs" && M === "GET") return listJobs(req, env, u);
+
+      // report profiles (R1): every role reads (needed to draw a report), super / admin change
+      if (p.startsWith("/api/rp/")) {
+        if (p === "/api/rp/families" && M === "GET") return rpFamilies(req, env);
+        if (p === "/api/rp/models" && M === "GET") return rpModels(req, env);
+        if ((m = p.match(/^\/api\/rp\/families\/(\d+)$/)) && M === "GET") return rpFamily(req, env, Number(m[1]));
+        if (!canManage(u)) return fail(req, 403, "admin_only");
+        if (p === "/api/rp/export" && M === "GET") return rpExport(req, env);
+        if (p === "/api/rp/import" && M === "POST") return rpImport(req, env, u);
+        if (p === "/api/rp/families" && M === "POST") return rpFamilyCreate(req, env, u);
+        if ((m = p.match(/^\/api\/rp\/families\/(\d+)$/))) {
+          if (M === "PUT") return rpFamilySave(req, env, u, Number(m[1]));
+          if (M === "DELETE") return rpFamilyDelete(req, env, Number(m[1]));
+        }
+        if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/publish$/)) && M === "POST") return rpPublish(req, env, u, Number(m[1]));
+        if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/versions$/)) && M === "GET") return rpVersions(req, env, Number(m[1]));
+        if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/revert$/)) && M === "POST") return rpRevert(req, env, u, Number(m[1]));
+        if (p === "/api/rp/models" && M === "POST") return rpModelSave(req, env, u, 0);
+        if ((m = p.match(/^\/api\/rp\/models\/(\d+)$/))) {
+          if (M === "PUT") return rpModelSave(req, env, u, Number(m[1]));
+          if (M === "DELETE") return rpModelDelete(req, env, Number(m[1]));
+        }
+        return fail(req, 404, "no_route");
+      }
 
       // changes: not for service (read only)
       if (u.role === "service" && /^\/api\/(devices|files|jobs)(\/|$)/.test(p)) return fail(req, 403, "read_only");

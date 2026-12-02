@@ -1,0 +1,288 @@
+/* R1 report (ADC first): decode a log EEPROM read from a fridge board with a "profile" kept on the Worker (D1),
+   then draw it like the ADC Excel report: header tables, 3 graphs (SVG), error table, cooling tables.
+   profile = family (EEPROM map + how to decode + how to draw), model = id read from the chip -> family (+ overrides).
+   Nothing company-specific is written in this file: every address / name comes from the profile. */
+
+const RP = { models: null, families: null, prof: {}, file: null, bytes: null, model: null };
+
+async function rpLoadLists(force) {
+  if (RP.models && !force) return;
+  const [m, f] = await Promise.all([api("/api/rp/models"), api("/api/rp/families")]);
+  RP.models = m.models; RP.families = f.families; RP.prof = {};
+}
+async function rpFamilyProfile(id) {
+  if (!RP.prof[id]) RP.prof[id] = (await api("/api/rp/families/" + id)).family;
+  return RP.prof[id];
+}
+
+const rpN = (v) => (typeof v === "number" ? v : parseInt(String(v), 16));        // "0x018" -> 24
+const rpWord = (b, a) => (b[a] << 8) | b[a + 1];                                  // big-endian 16 bit
+function rpMerge(a, b) {                                                          // overrides win, objects merge deep
+  if (!b || typeof b !== "object" || Array.isArray(b)) return b === undefined ? a : b;
+  const o = Array.isArray(a) || typeof a !== "object" || !a ? {} : { ...a };
+  for (const k of Object.keys(b)) o[k] = rpMerge(o[k], b[k]);
+  return o;
+}
+/* software stock no.: 3 words W0 W1 W2 written as W2 W1 W0 in decimal, each padded (pad = [W0, W1, W2]) */
+function rpStock(b, st) {
+  const a = rpN(st.addr), p = st.pad || [4, 4, 2];
+  const w = [rpWord(b, a), rpWord(b, a + 2), rpWord(b, a + 4)];
+  return String(w[2]).padStart(p[2], "0") + String(w[1]).padStart(p[1], "0") + String(w[0]).padStart(p[0], "0");
+}
+const RP_ADC_STOCK = { addr: 0xF55, pad: [4, 4, 2] };                              // main stock no. in every ADC log map
+function rpDetect(b) {
+  if (b.length === 4096) {
+    const stock = rpStock(b, RP_ADC_STOCK);
+    return { kind: "adc", key: stock.slice(0, 5), stock };
+  }
+  return null;
+}
+
+/* ---------- decode one series at log index i ---------- */
+function rpValue(P, s, b, i) {
+  const byte = b[rpN(s.addr) + i];
+  const vs = P.vsupply || 5;
+  switch (s.conv) {
+    case "therm": {
+      if (!byte) return null;
+      const [t0, B, r0, rp] = P.sensors[s.sensor] || [];
+      const v = vs * byte / 255, r = v * rp / (vs - v);
+      const t = 1 / (Math.log(r / r0) / B + 1 / (273.15 + t0)) - 273.15;
+      return Number.isFinite(t) ? t : null;
+    }
+    case "bit": return (byte >> s.bit) & 1;
+    case "nibble": return ((s.hi ? byte >> 4 : byte) & 15) * (s.mul || 1);
+    case "table": { if (!byte) return null; const t = (P.tables || {})[s.table]; return t ? t[byte] ?? null : null; }
+    case "volt": return byte ? (vs * byte / 255) / P.volt.ratio / P.volt.peak : null;
+    default: return byte;
+  }
+}
+
+/* ---------- SVG graph ---------- */
+const RPG = { W: 1180, H: 430, L: 46, R: 200, T: 16, B: 46 };
+function rpSym(sym, x, y, c) {
+  const k = 3.6;
+  switch (sym) {
+    case "x": return `<path d="M${x - k} ${y - k}L${x + k} ${y + k}M${x - k} ${y + k}L${x + k} ${y - k}" stroke="${c}" stroke-width="1.3"/>`;
+    case "plus": return `<path d="M${x - k} ${y}H${x + k}M${x} ${y - k}V${y + k}" stroke="${c}" stroke-width="1.3"/>`;
+    case "circle": return `<circle cx="${x}" cy="${y}" r="${k}" fill="none" stroke="${c}" stroke-width="1.2"/>`;
+    case "square": return `<rect x="${x - k}" y="${y - k}" width="${2 * k}" height="${2 * k}" fill="none" stroke="${c}" stroke-width="1.2"/>`;
+    case "triangle": return `<path d="M${x} ${y - k}L${x + k} ${y + k}H${x - k}Z" fill="none" stroke="${c}" stroke-width="1.2"/>`;
+    case "diamond": return `<path d="M${x} ${y - k}L${x + k} ${y}L${x} ${y + k}L${x - k} ${y}Z" fill="none" stroke="${c}" stroke-width="1.2"/>`;
+    case "star": return `<path d="M${x - k} ${y}H${x + k}M${x} ${y - k}V${y + k}M${x - k * .7} ${y - k * .7}L${x + k * .7} ${y + k * .7}M${x - k * .7} ${y + k * .7}L${x + k * .7} ${y - k * .7}" stroke="${c}" stroke-width="1"/>`;
+    case "dash": return `<path d="M${x - k} ${y}H${x + k}" stroke="${c}" stroke-width="2"/>`;
+    default: return `<circle cx="${x}" cy="${y}" r="1.8" fill="${c}"/>`;
+  }
+}
+function rpGraph(P, g, b, n) {
+  const { W, H, L, R, T, B } = RPG, pts = P.log.points, pw = W - L - R, ph = H - T - B;
+  const [y0, y1] = g.y, dx = pw / pts;
+  const X = (i) => (P.log.newestFirst ? L + pw - (i + 0.5) * dx : L + (i + 0.5) * dx);
+  const Y = (v) => T + ph - (v - y0) / (y1 - y0) * ph;
+  const inside = (v) => v != null && v >= y0 - 1e-9 && v <= y1 + 1e-9;
+  const out = [], lab = [], leg = [];
+  // grid + axes
+  for (let v = y0; v <= y1 + 1e-9; v += g.yStep) {
+    out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}" stroke="#d9d9d9" stroke-width="0.6"/>`,
+      `<text x="${L - 6}" y="${Y(v) + 3.5}" text-anchor="end" class="rp-ax">${v}</text>`);
+  }
+  const per = P.log.perDay || 12, days = P.log.days || Math.round(pts / per);
+  for (let d = 1; d <= days; d++) {                       // day d = indices (d-1)*per .. d*per-1
+    const xa = X((d - 1) * per - 0.5), xc = X((d - 1) * per + per / 2 - 0.5);
+    out.push(`<line x1="${xa}" x2="${xa}" y1="${T + ph}" y2="${T + ph + 5}" stroke="#555" stroke-width="0.6"/>`,
+      `<text x="${xc}" y="${T + ph + 16}" text-anchor="middle" class="rp-ax">${d}</text>`);
+  }
+  out.push(`<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#000" stroke-width="0.8"/>`,
+    `<text x="${L + pw / 2}" y="${H - 8}" text-anchor="middle" class="rp-ax">${esc(P.log.label || "")}</text>`);
+  for (const lv of g.levels || []) {
+    out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(lv.y)}" y2="${Y(lv.y)}" stroke="${lv.color}" stroke-width="1" ${lv.dash ? 'stroke-dasharray="5 4"' : ""}/>`);
+    lab.push([lv.y, lv.label, lv.color]);
+  }
+  for (const it of g.items) {
+    const s = P.series[it.s];
+    if (!s) continue;
+    const name = s.name || it.s, c = it.color || "#000";
+    const val = (i) => (i < n ? rpValue(P, s, b, i) : null);
+    if (it.type === "line" || it.type === "levelmap" || it.type === "vacline") {
+      let d = "", pen = false;
+      for (let i = 0; i < pts; i++) {
+        let v = val(i);
+        if (it.type === "levelmap") v = v == null ? null : it.map[String(v)] ?? null;
+        else if (it.type === "vacline") v = i < n && rpValue(P, P.series[it.on], b, i) ? (v ? it.y1 : it.y0) : null;
+        else if (v != null) v = v * (it.scale ?? 1) + (it.offset ?? 0);
+        if (!inside(v)) { pen = false; continue; }
+        d += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1); pen = true;
+      }
+      if (d) out.push(`<path d="${d}" fill="none" stroke="${c}" stroke-width="${it.width || 1.4}" stroke-linejoin="round"/>`);
+      if (it.type === "levelmap") {
+        for (const [k, y] of Object.entries(it.map)) {
+          out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(y)}" y2="${Y(y)}" stroke="${c}" stroke-width="0.6" stroke-dasharray="3 3" opacity=".7"/>`);
+          lab.push([y, it.labels?.[k] || k, c]);
+        }
+      } else if (it.type === "vacline") lab.push([it.y0, name, c]);
+      leg.push(`<span class="rp-lg"><svg width="22" height="10"><line x1="1" x2="21" y1="5" y2="5" stroke="${c}" stroke-width="2"/></svg>${esc(name)}</span>`);
+    } else if (it.type === "step") {
+      let d = "";
+      for (let i = 0; i < pts; i++) d += (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(val(i) ? it.y1 : it.y0).toFixed(1);
+      out.push(`<path d="${d}" fill="none" stroke="${c}" stroke-width="1.6"/>`);
+      lab.push([it.y0, name, c]);
+      leg.push(`<span class="rp-lg"><svg width="22" height="10"><line x1="1" x2="21" y1="5" y2="5" stroke="${c}" stroke-width="2"/></svg>${esc(name)}</span>`);
+    } else {                                              // symbols: mark (fixed row), markv (base + value), point (at value)
+      for (let i = 0; i < n && i < pts; i++) {
+        const v = val(i);
+        let y = null;
+        if (it.type === "mark") y = v ? it.y : null;
+        else if (it.type === "markv") y = v == null ? null : it.base + v;
+        else y = v;
+        if (inside(y)) out.push(rpSym(it.sym, X(i), Y(y), c));
+      }
+      if (it.type !== "point") lab.push([it.y ?? it.base, name, c]);
+      leg.push(`<span class="rp-lg"><svg width="12" height="12">${rpSym(it.sym, 6, 6, c)}</svg>${esc(name)}</span>`);
+    }
+  }
+  // labels at the right edge, nudged so they do not overlap
+  lab.sort((a, b2) => b2[0] - a[0]);
+  let last = -1e9;
+  for (const [y, t, c] of lab) {
+    let py = Y(Math.min(y1, Math.max(y0, y))) + 3.5;
+    if (py < last + 10) py = last + 10;
+    last = py;
+    out.push(`<text x="${L + pw + 6}" y="${py}" class="rp-lb" fill="${c}">${esc(t)}</text>`);
+  }
+  return `<div class="rp-graph"><div class="rp-legend">${leg.join("")}</div>
+    <svg viewBox="0 0 ${W} ${H}" class="rp-svg" role="img" aria-label="${esc(g.title)}">${out.join("")}</svg></div>`;
+}
+
+/* ---------- tables ---------- */
+function rpTable(head, rows, cls = "") {
+  return `<table class="rp-tbl ${cls}"><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${r.map((c, i) => (i === 0 ? `<th>${c}</th>` : `<td>${c}</td>`)).join("")}</tr>`).join("")}</tbody></table>`;
+}
+const rpVer = (b, a) => `V${String(b[rpN(a)]).padStart(2, "0")}R${String(b[rpN(a) + 1]).padStart(2, "0")}`;   // V55R08
+
+function rpRender(P, b, info) {
+  const n = Math.min(b[rpN(P.log.count)], P.log.points);
+  const h = [];
+  // header
+  const sw = (P.software || []).map((s) => [esc(s.name), rpStock(b, s.stock), rpVer(b, s.para), rpVer(b, s.core)]);
+  h.push(`<div class="rp-top">
+    <div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name : "Unknown")}</b></div>
+    <div class="rp-meta">${esc(info.file.name)}<br>Read ${esc(when(info.file.created_at))} · ${n} / ${P.log.points} records</div></div>`);
+  h.push(`<div class="rp-row">${rpTable(["Software", "Stock number", "Parameter version", "Core version"], sw)}`);
+  if (P.history) {
+    const hs = P.history, rows = [];
+    for (let i = 0; i < hs.n; i++) {
+      const code = hex(b[rpN(hs.code) + i], 2);
+      rows.push([["Last", "2", "3", "Oldest"][i] || String(i + 1), code, esc(hs.names?.[code] || "Unknown code"), b[rpN(hs.days) + i] + " Days"]);
+    }
+    h.push(rpTable(["History", "Code", "Failure history", "Elapse"], rows));
+  }
+  h.push(`</div>`);
+  if (P.counters) h.push(rpTable(["Counter", "Value"], P.counters.map((c) => [esc(c.name), (rpWord(b, rpN(c.addr)) * (c.mul || 1)).toLocaleString() + " " + esc(c.unit || "")]), "rp-cnt"));
+  for (const g of P.graphs || []) h.push(`<h3 class="rp-h">${esc(g.title)}</h3>` + rpGraph(P, g, b, n));
+  if (P.errors) {
+    const e = P.errors;
+    h.push(`<h3 class="rp-h">Passed days & total frequency</h3>` + rpTable(["Error", "Day from 1st", "Day from last", "Total frequency"],
+      e.names.map((nm, i) => [esc(nm), rpWord(b, rpN(e.first) + 2 * i), rpWord(b, rpN(e.last) + 2 * i), rpWord(b, rpN(e.count) + 2 * i)]), "rp-err"));
+  }
+  if (P.cooling) {
+    const c = P.cooling, per = 7;
+    h.push(`<h3 class="rp-h">${esc(c.title || "Cooling")}</h3>`);
+    for (let blk = 0; blk * per < c.days; blk++) {
+      const ds = []; for (let d = Math.min(c.days, (blk + 1) * per); d > blk * per; d--) ds.push(d);
+      const head = `<tr><th rowspan="2">${esc(c.title || "Cooling")}</th>${ds.map((d) => `<th colspan="2">${d} Days ago</th>`).join("")}</tr>
+        <tr>${ds.map(() => "<th>F</th><th>R</th>").join("")}</tr>`;
+      const body = c.ranges.map((rg, r) => `<tr><th>${esc(rg)}</th>${ds.map((d) => {
+        const f = b[rpN(c.f) + 4 * (d - 1) + r] * c.mul, rr = b[rpN(c.r) + 4 * (d - 1) + r] * c.mul;
+        return `<td>${f} ${esc(c.unit)}</td><td>${rr} ${esc(c.unit)}</td>`; }).join("")}</tr>`).join("");
+      h.push(`<table class="rp-tbl rp-cool"><thead>${head}</thead><tbody>${body}</tbody></table>`);
+    }
+  }
+  return h.join("");
+}
+
+/* ---------- view #report-<file id> ---------- */
+async function openReport(id) {
+  const box = $("#rp-paper"), msgEl = $("#rp-msg");
+  box.innerHTML = ""; msg(msgEl, "Loading…");
+  try {
+    const [fr, bin] = await Promise.all([api("/api/files"), api("/api/files/" + id, { blob: true }), rpLoadLists(true)]);
+    const f = fr.files.find((x) => x.id === id);
+    if (!f) throw new ApiError(404, "not_found");
+    RP.file = f; RP.bytes = new Uint8Array(await bin.blob.arrayBuffer());
+    $("#rp-back").href = f.device_id ? "#device-" + f.device_id : "#files";
+    $("#rp-back").textContent = f.device_id ? "← " + devName(f.device_id) : "← Upload Cloud";
+    const det = rpDetect(RP.bytes);
+    $("#rp-title").textContent = f.name;
+    const sel = $("#rp-model");
+    const kind = det ? det.kind : "adc";
+    sel.innerHTML = `<option value="">Model: auto</option>` + RP.models.filter((m) => m.kind === kind)
+      .map((m) => `<option value="${m.id}">${esc(m.key)} · ${esc(m.name)} (${esc(m.family_name)})</option>`).join("");
+    RP.det = det;
+    await reportDraw();
+  } catch (e) { msg(msgEl, errText(e), "err"); }
+}
+async function reportDraw() {
+  const box = $("#rp-paper"), msgEl = $("#rp-msg"), det = RP.det, b = RP.bytes;
+  const pick = $("#rp-model").value;
+  const m = pick ? RP.models.find((x) => String(x.id) === pick) : det && RP.models.find((x) => x.kind === det.kind && x.key === det.key);
+  $("#rp-detect").textContent = det ? `Read from the chip: stock no. ${det.stock} → model key ${det.key}` : "This file is not a known log format (needs 4096 bytes).";
+  if (!m) {
+    box.innerHTML = "";
+    msg(msgEl, det ? `Unknown model ${det.key}. ` + (canManage() ? "Add it in Admin → Report profiles (or pick a model above)." : "Ask an ADMIN to add this model, or pick one above.") : "No report for this file.", "warn");
+    return;
+  }
+  const fam = await rpFamilyProfile(m.family_id);
+  const base = fam.profile && Object.keys(fam.profile).length ? fam.profile : fam.draft;
+  if (!base || !base.series) { box.innerHTML = ""; msg(msgEl, `Family ${fam.name} has no published profile yet.`, "warn"); return; }
+  const P = rpMerge(base, m.overrides || {});
+  msg(msgEl, fam.profile && Object.keys(fam.profile).length ? "" : `Family ${fam.name} is not published: showing its draft.`, fam.profile && Object.keys(fam.profile).length ? "" : "warn");
+  box.innerHTML = rpRender(P, b, { file: RP.file, model: m });
+}
+$("#rp-model").addEventListener("change", () => reportDraw().catch((e) => toast(errText(e), true)));
+$("#rp-print").addEventListener("click", () => {
+  const t = document.title;
+  document.title = (RP.file ? RP.file.name.replace(/\.bin$/i, "") : "report") + "_report";   // = suggested PDF file name
+  window.print();
+  setTimeout(() => { document.title = t; }, 1000);
+});
+
+/* ---------- Admin: import / export report profiles (until the Models tab exists) ---------- */
+$("#rp-import").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const r = await api("/api/rp/import", { method: "POST", json: data });
+    msg($("#rp-admin-msg"), `Imported: ${r.families_new} new family, ${r.families_draft} family draft(s) updated, ${r.models} model(s)` +
+      (r.skipped.length ? `, skipped: ${r.skipped.join(", ")}` : "") + ". Publish the families below.", r.skipped.length ? "warn" : "ok");
+    rpAdminList();
+  } catch (e) { msg($("#rp-admin-msg"), e instanceof SyntaxError ? "Not a JSON file." : errText(e), "err"); }
+});
+$("#rp-export").addEventListener("click", async () => {
+  try {
+    const data = await api("/api/rp/export");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+    a.download = "report_profiles_" + new Date().toISOString().slice(0, 10) + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { toast(errText(e), true); }
+});
+async function rpAdminList() {
+  if (!canManage()) return;
+  await rpLoadLists(true);
+  $("#rp-fam-rows").innerHTML = RP.families.length ? RP.families.map((f) => `<tr>
+      <td>${esc(f.kind.toUpperCase())}</td><td class="name">${esc(f.name)}</td>
+      <td class="c">${f.version ? "v" + f.version : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
+      <td class="c">${f.models}</td><td class="c small">${esc(f.updated_by_name || "-")}</td>
+      <td class="act">${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>`).join("")
+    : `<tr><td colspan="7" class="empty">No report profiles yet. Import a JSON file.</td></tr>`;
+}
+$("#rp-fam-rows").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button[data-rppub]");
+  if (!b) return;
+  try { const r = await api(`/api/rp/families/${b.dataset.rppub}/publish`, { method: "POST" }); toast("Published v" + r.version); rpAdminList(); }
+  catch (e) { toast(errText(e), true); }
+});

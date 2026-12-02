@@ -164,6 +164,21 @@
       </div>
     </section>
 
+    <!-- report (R1): #report-<file id> -->
+    <section id="v-report" class="view" hidden>
+      <div class="vhead rp-noprint">
+        <a href="#devices" class="back" id="rp-back">← Devices</a>
+        <h2 id="rp-title">Report</h2>
+        <p class="muted small-note" id="rp-detect"></p>
+      </div>
+      <div class="panel rp-bar rp-noprint">
+        <select id="rp-model" aria-label="Model"></select>
+        <button class="btn primary" id="rp-print" type="button">Download PDF</button>
+        <p id="rp-msg" class="msg" role="status"></p>
+      </div>
+      <div id="rp-paper" class="rp-paper"></div>
+    </section>
+
     <!-- admin -->
     <section id="v-admin" class="view" hidden>
       <div class="vhead">
@@ -174,6 +189,20 @@
         <table class="tbl">
           <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Role</th><th>Registered</th><th class="act"></th></tr></thead>
           <tbody id="user-rows"></tbody>
+        </table>
+      </div>
+      <h3 class="sub">Report profiles (ADC / PWRs)</h3>
+      <p class="muted small-note">Family = EEPROM map + how to decode and draw. Model = number read from the chip (ADC: stock no. 5 digits) → family.
+        Import a JSON bundle, then Publish the family. Editing on this page comes next.</p>
+      <div class="panel rp-adminbar">
+        <label class="btn"><input id="rp-import" type="file" accept=".json,application/json" hidden>Import JSON</label>
+        <button class="btn" id="rp-export" type="button">Export JSON</button>
+        <p id="rp-admin-msg" class="msg" role="status"></p>
+      </div>
+      <div class="panel table-wrap">
+        <table class="tbl">
+          <thead><tr><th>Kind</th><th>Family</th><th class="c">Published</th><th class="c">Draft</th><th class="c">Models</th><th class="c">Updated by</th><th class="act"></th></tr></thead>
+          <tbody id="rp-fam-rows"></tbody>
         </table>
       </div>
     </section>
@@ -198,5 +227,6 @@
 
 <script src="config.js"></script>
 <script src="assets/app.js"></script>
+<script src="assets/report.js"></script>
 </body>
 </html>

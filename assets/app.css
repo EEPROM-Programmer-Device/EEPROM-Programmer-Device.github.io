@@ -222,3 +222,39 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   .me-name { display: none; }
   .tabs { order: 3; flex-basis: 100%; }
 }
+
+/* ---------- report (R1): white "paper" in both themes, like the Excel / PDF report ---------- */
+.rp-bar, .rp-adminbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+.rp-bar select { max-width: 100%; }
+.rp-paper:empty { display: none; }
+.rp-paper { background: #fff; color: #111; border-radius: 12px; padding: 18px; overflow-x: auto; font: 13px/1.35 Arial, "Helvetica Neue", sans-serif; }
+.rp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.rp-card { display: inline-flex; border: 2px solid #111; }
+.rp-card span { background: #4b1d5e; color: #fff; padding: 4px 14px; font-weight: 700; }
+.rp-card b { padding: 4px 14px; font-size: 15px; }
+.rp-meta { color: #444; font-size: 12px; text-align: right; }
+.rp-row { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; margin-bottom: 12px; }
+.rp-tbl { border-collapse: collapse; margin: 0 0 12px; font-size: 12px; }
+.rp-tbl th, .rp-tbl td { border: 1px solid #333; padding: 3px 9px; text-align: center; }
+.rp-tbl thead th { background: #9dc3e6; font-weight: 600; }
+.rp-tbl tbody th { background: #ffff00; font-weight: 400; text-align: left; }
+.rp-cnt tbody th, .rp-err tbody th { background: #9dc3e6; }
+.rp-cnt td, .rp-err td { text-align: right; min-width: 90px; }
+.rp-cool thead th { background: #ffff00; }
+.rp-cool tbody th { background: #9dc3e6; text-align: center; }
+.rp-h { margin: 14px 0 6px; font: 700 14px Arial, sans-serif; color: #111; }
+.rp-graph { border: 1px solid #333; padding: 8px; margin-bottom: 10px; }
+.rp-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; border: 1px solid #333; padding: 6px 10px; margin: 0 auto 6px; max-width: 980px; font-size: 11px; }
+.rp-lg { display: inline-flex; align-items: center; gap: 5px; }
+.rp-svg { width: 100%; min-width: 760px; height: auto; display: block; }
+.rp-ax { font: 10px Arial, sans-serif; fill: #222; }
+.rp-lb { font: 9.5px Arial, sans-serif; }
+@media print {
+  @page { size: A4 landscape; margin: 8mm; }
+  body { background: #fff !important; }
+  body::before, .bgfx, .top, .app-foot, .rp-noprint, .toast { display: none !important; }
+  #app, .wrap { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .rp-paper { border-radius: 0; padding: 0; overflow: visible; }
+  .rp-svg { min-width: 0; }
+  .rp-graph, .rp-tbl { break-inside: avoid; }
+}
