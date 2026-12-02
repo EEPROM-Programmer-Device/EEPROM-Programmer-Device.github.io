@@ -225,11 +225,12 @@ function route() {
   if (em) v = "edit";
   else if (rm) v = "report";
   else if (dm) { v = "device"; devId = dm[1]; }
+  else if (v === "adc" || v === "pwrs") { RP.kind = v; v = "rpt"; }
   else if (!["devices", "files", "admin"].includes(v) || (v === "admin" && !canManage())) v = "devices";
   if ((v === "files" || v === "edit") && !canEdit()) v = "devices";   // service: read only
   view = v;
   document.querySelectorAll(".view").forEach((s) => (s.hidden = s.id !== "v-" + v));
-  setTab(v === "device" || v === "report" ? "devices" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
+  setTab(v === "device" ? "devices" : v === "report" || v === "rpt" ? RP.kind || "adc" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
   stopTimer();
   if (v === "edit") { openEditor(Number(em[1])); return; }
   if (v === "report") { openReport(Number(rm[1])); return; }   // report: no auto refresh        // editor: no auto refresh (it would reset typing)
@@ -247,7 +248,8 @@ async function refresh() {
     if (view === "devices") await loadDevices();
     else if (view === "device") await loadDevice();
     else if (view === "files") await loadFiles();
-    else if (view === "admin") { await loadUsers(); rpAdminList().catch(() => {}); }
+    else if (view === "admin") await loadUsers();
+    else if (view === "rpt") await loadRpt();
   } catch (e) { if (e.code !== "login") toast(errText(e), true); }
 }
 
@@ -425,7 +427,7 @@ function fileRows(list, mode) {
         : f.source === "device" ? `<span class="pill cyan">from device</span>`
         : `<span class="pill violet">edited</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
       <td class="c small" data-l="Added">${esc(when(f.created_at))}</td>
-      <td class="act">${f.size === 4096 ? `<a class="btn sm rp-btn" href="#report-${f.id}">Report</a>` : ""}
+      <td class="act">${mode !== "computer" && f.size === 4096 ? `<a class="btn sm rp-btn" href="#report-${f.id}">Report</a>` : ""}
         ${!canEdit() ? `<button class="btn sm" data-dl="${f.id}" type="button">Download</button>`
           : `<a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button>${mode === "computer" ? ""
           : `<button class="btn sm" data-cp="${f.id}" type="button" title="Copy to Upload Cloud so it can be sent to any device">To Upload Cloud</button>`}<button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>`}
@@ -436,7 +438,7 @@ function fileRows(list, mode) {
 async function loadFiles() {
   const [fr, dr] = await Promise.all([api("/api/files"), api("/api/devices")]);
   files = fr.files; devices = dr.devices;
-  $("#file-rows").innerHTML = fileRows(files.filter((f) => !f.device_id), "computer");
+  $("#file-rows").innerHTML = fileRows(files.filter((f) => !f.device_id && !f.rp_kind), "computer");   // R1: ADC / PWRs uploads live in their tab
 }
 
 $("#up-file").addEventListener("change", (ev) => {
@@ -839,4 +841,4 @@ $("#user-rows").addEventListener("click", async (ev) => {
 });
 
 // ---------- start ----------
-if (token && me) showApp(); else showAuth();
+// start: at the end of report.js (loaded after this file, the report tabs need it)

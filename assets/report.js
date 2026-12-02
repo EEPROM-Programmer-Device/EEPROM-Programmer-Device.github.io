@@ -3,7 +3,8 @@
    profile = family (EEPROM map + how to decode + how to draw), model = id read from the chip -> family (+ overrides).
    Nothing company-specific is written in this file: every address / name comes from the profile. */
 
-const RP = { models: null, families: null, prof: {}, file: null, bytes: null, model: null };
+const RP = { kind: "adc", zone: "", models: null, families: null, prof: {}, file: null, bytes: null, model: null, list: [] };
+const RP_KIND_NAME = { adc: "ADC", pwrs: "PWRs" };
 
 async function rpLoadLists(force) {
   if (RP.models && !force) return;
@@ -210,12 +211,14 @@ async function openReport(id) {
     const f = fr.files.find((x) => x.id === id);
     if (!f) throw new ApiError(404, "not_found");
     RP.file = f; RP.bytes = new Uint8Array(await bin.blob.arrayBuffer());
-    $("#rp-back").href = f.device_id ? "#device-" + f.device_id : "#files";
-    $("#rp-back").textContent = f.device_id ? "← " + devName(f.device_id) : "← Upload Cloud";
     const det = rpDetect(RP.bytes);
+    RP.kind = f.rp_kind || (det && det.kind) || RP.kind;
+    setTab(RP.kind);
+    $("#rp-back").href = "#" + RP.kind;
+    $("#rp-back").textContent = "← " + RP_KIND_NAME[RP.kind];
     $("#rp-title").textContent = f.name;
     const sel = $("#rp-model");
-    const kind = det ? det.kind : "adc";
+    const kind = RP.kind;
     sel.innerHTML = `<option value="">Model: auto</option>` + RP.models.filter((m) => m.kind === kind)
       .map((m) => `<option value="${m.id}">${esc(m.key)} · ${esc(m.name)} (${esc(m.family_name)})</option>`).join("");
     RP.det = det;
@@ -229,7 +232,8 @@ async function reportDraw() {
   $("#rp-detect").textContent = det ? `Read from the chip: stock no. ${det.stock} → model key ${det.key}` : "This file is not a known log format (needs 4096 bytes).";
   if (!m) {
     box.innerHTML = "";
-    msg(msgEl, det ? `Unknown model ${det.key}. ` + (canManage() ? "Add it in Admin → Report profiles (or pick a model above)." : "Ask an ADMIN to add this model, or pick one above.") : "No report for this file.", "warn");
+    msg(msgEl, det ? `Unknown model ${det.key}. ` + (canManage() ? `Add it in the ${RP_KIND_NAME[RP.kind]} tab settings (or pick a model above).` : "Ask an ADMIN to add this model, or pick one above.")
+      : `No ${RP_KIND_NAME[RP.kind]} report for this file yet.`, "warn");
     return;
   }
   const fam = await rpFamilyProfile(m.family_id);
@@ -254,18 +258,19 @@ $("#rp-import").addEventListener("change", async (ev) => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    const r = await api("/api/rp/import", { method: "POST", json: data });
+    const r = await api("/api/rp/import?kind=" + RP.kind, { method: "POST", json: data });
     msg($("#rp-admin-msg"), `Imported: ${r.families_new} new family, ${r.families_draft} family draft(s) updated, ${r.models} model(s)` +
-      (r.skipped.length ? `, skipped: ${r.skipped.join(", ")}` : "") + ". Publish the families below.", r.skipped.length ? "warn" : "ok");
+      (r.skipped.length ? `, skipped: ${r.skipped.join(", ")}` : "") + (r.other_kind ? `, ${r.other_kind} entries of another kind ignored` : "") +
+      ". Publish the families below.", r.skipped.length || r.other_kind ? "warn" : "ok");
     rpAdminList();
   } catch (e) { msg($("#rp-admin-msg"), e instanceof SyntaxError ? "Not a JSON file." : errText(e), "err"); }
 });
 $("#rp-export").addEventListener("click", async () => {
   try {
-    const data = await api("/api/rp/export");
+    const data = await api("/api/rp/export?kind=" + RP.kind);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
-    a.download = "report_profiles_" + new Date().toISOString().slice(0, 10) + ".json";
+    a.download = RP.kind + "_report_settings_" + new Date().toISOString().slice(0, 10) + ".json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   } catch (e) { toast(errText(e), true); }
@@ -273,12 +278,13 @@ $("#rp-export").addEventListener("click", async () => {
 async function rpAdminList() {
   if (!canManage()) return;
   await rpLoadLists(true);
-  $("#rp-fam-rows").innerHTML = RP.families.length ? RP.families.map((f) => `<tr>
-      <td>${esc(f.kind.toUpperCase())}</td><td class="name">${esc(f.name)}</td>
+  const fams = RP.families.filter((f) => f.kind === RP.kind);
+  $("#rp-fam-rows").innerHTML = fams.length ? fams.map((f) => `<tr>
+      <td class="name">${esc(f.name)}</td>
       <td class="c">${f.version ? "v" + f.version : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
       <td class="c">${f.models}</td><td class="c small">${esc(f.updated_by_name || "-")}</td>
       <td class="act">${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>`).join("")
-    : `<tr><td colspan="7" class="empty">No report profiles yet. Import a JSON file.</td></tr>`;
+    : `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} settings yet. Import a JSON file.</td></tr>`;
 }
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button[data-rppub]");
@@ -286,3 +292,83 @@ $("#rp-fam-rows").addEventListener("click", async (ev) => {
   try { const r = await api(`/api/rp/families/${b.dataset.rppub}/publish`, { method: "POST" }); toast("Published v" + r.version); rpAdminList(); }
   catch (e) { toast(errText(e), true); }
 });
+
+/* ---------- tabs #adc / #pwrs: report files by zone + upload + settings (ADMIN) ---------- */
+const RP_ZONES = [["design", "Design"], ["rqa", "RQA"], ["admin", "ADMIN"], ["service", "Service"], ["upload", "Upload"], ["other", "Unpaired"]];
+const rpZoneName = (z) => (RP_ZONES.find((x) => x[0] === z) || [z, z])[1];
+async function loadRpt() {
+  const k = RP.kind, name = RP_KIND_NAME[k];
+  $("#rpt-title").textContent = name;
+  $("#rpt-note").textContent = me.role === "service"
+    ? `${name} data read by Service devices. Open a report and download it as PDF.`
+    : `${name} data read by devices (zone = role of the person who paired the device) and files uploaded here. Open a report and download it as PDF.`;
+  $("#rpt-up").hidden = !canEdit();
+  $("#rpt-admin").hidden = !canManage();
+  $("#rpt-admin-title").textContent = name + " settings";
+  const [r] = await Promise.all([api("/api/rp/files?kind=" + k), rpLoadLists(true)]);
+  RP.list = r.files;
+  const zones = RP_ZONES.filter(([z]) => (me.role === "service" ? z === "service" : z !== "other" || RP.list.some((f) => f.zone === "other")));
+  if (!zones.some(([z]) => z === RP.zone)) RP.zone = zones[0][0];
+  $("#rpt-zones").innerHTML = zones.map(([z, t]) => `<button type="button" role="tab" data-zone="${z}" class="${z === RP.zone ? "on" : ""}">${t}
+      <span class="cnt">${RP.list.filter((f) => f.zone === z).length}</span></button>`).join("");
+  const rows = RP.list.filter((f) => f.zone === RP.zone);
+  $("#rpt-rows").innerHTML = rows.length ? rows.map((f) => `<tr>
+      <td class="name">${esc(f.name)}</td>
+      <td class="c">${f.model_name ? esc(f.model_name) : f.rp_key ? `<span class="small muted">unknown ${esc(f.rp_key)}</span>` : '<span class="small muted">-</span>'}</td>
+      <td class="c small">${esc(rpZoneName(f.zone))}</td>
+      <td class="c small">${f.device_id ? esc(f.device_name || devLabel(f.device_id)) : esc(f.user_name || "-")}</td>
+      <td class="c small">${esc(when(f.created_at))}</td>
+      <td class="act"><a class="btn sm primary" href="#report-${f.id}">Report</a>${canEdit()
+        ? `<button class="btn sm" data-rdl="${f.id}" type="button">Download .bin</button><button class="btn sm danger" data-rdel="${f.id}" type="button">Delete</button>` : ""}</td>
+    </tr>`).join("")
+    : `<tr><td colspan="6" class="empty">No ${name} data in this zone yet.</td></tr>`;
+  if (canManage()) rpAdminList().catch(() => {});
+}
+$("#rpt-zones").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-zone]");
+  if (!b) return;
+  RP.zone = b.dataset.zone;
+  loadRpt().catch((e) => toast(errText(e), true));
+});
+$("#rpt-rows").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  const f = RP.list.find((x) => String(x.id) === (b.dataset.rdl || b.dataset.rdel));
+  if (!f) return;
+  try {
+    if (b.dataset.rdl) {
+      const r = await api("/api/files/" + f.id, { blob: true });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(r.blob); a.download = r.name || f.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } else {
+      const yes = await ask("Delete file?", `<p class="mono">${esc(f.name)}</p><p class="muted">The .bin and its report are removed. This cannot be undone.</p>`, { ok: "Delete", danger: true });
+      if (!yes) return;
+      await api("/api/files/" + f.id, { method: "DELETE" });
+      toast("Deleted " + f.name);
+      loadRpt();
+    }
+  } catch (e) { toast(errText(e), true); }
+});
+$("#rpt-file").addEventListener("change", (ev) => {
+  const f = ev.target.files[0];
+  $("#rpt-label").textContent = f ? `${f.name} · ${size(f.size)}` : "Choose a .bin file to make a report";
+  msg($("#rpt-msg"), f && (f.size === 0 || f.size > FILE_MAX) ? ERR.bad_size : "", "err");
+});
+$("#rpt-up").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = $("#rpt-file").files[0], m = $("#rpt-msg");
+  if (!f) return msg(m, "Choose a file first.", "err");
+  if (f.size === 0 || f.size > FILE_MAX) return msg(m, ERR.bad_size, "err");
+  msg(m, "Uploading…");
+  try {
+    const r = await api(`/api/files?name=${encodeURIComponent(f.name)}&kind=${RP.kind}`, { method: "POST", raw: await f.arrayBuffer() });
+    ev.target.reset(); $("#rpt-label").textContent = "Choose a .bin file to make a report";
+    msg(m, "");
+    RP.zone = "upload";
+    location.hash = "#report-" + r.id;
+  } catch (e) { msg(m, errText(e), "err"); }
+});
+
+// ---------- start (this file loads last: the tabs above must exist before the first route) ----------
+if (token && me) showApp(); else showAuth();

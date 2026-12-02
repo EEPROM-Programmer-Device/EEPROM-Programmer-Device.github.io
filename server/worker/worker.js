@@ -29,7 +29,8 @@
 //   POST /api/admin/users/:id {status?, role?}   DELETE /api/admin/users/:id   (super / admin, lower roles only)
 //   (R1) report profiles: GET /api/rp/families, /api/rp/families/:id, /api/rp/models (everyone)
 //        super / admin: POST /api/rp/families {kind,name,profile} | PUT /api/rp/families/:id {name?, draft} | DELETE | POST .../publish
-//        GET .../versions | POST .../revert {version} | POST /api/rp/models | PUT/DELETE /api/rp/models/:id | GET /api/rp/export | POST /api/rp/import
+//        GET .../versions | POST .../revert {version} | POST /api/rp/models | PUT/DELETE /api/rp/models/:id | GET /api/rp/export?kind= | POST /api/rp/import?kind=
+//        GET /api/rp/files?kind=adc|pwrs (everyone; service = service zone only) | POST /api/files?...&kind=adc|pwrs = upload in that tab (zone "upload")
 
 const ALLOWED_ORIGINS = [
   "https://eeprom-programmer-device.github.io",
@@ -145,6 +146,10 @@ async function ensureSchema(env) {
     await env.DB.prepare("UPDATE jobs SET file_name = COALESCE((SELECT name FROM files f WHERE f.id = jobs.file_id), '') WHERE file_name = ''").run();
   await addColumn(env, "ALTER TABLE files ADD COLUMN sum TEXT");                                  // W5: NULL = not worked out yet
   await addColumn(env, "ALTER TABLE files ADD COLUMN sum_ok INTEGER NOT NULL DEFAULT 0");
+  await addColumn(env, "ALTER TABLE files ADD COLUMN rp_kind TEXT NOT NULL DEFAULT ''");          // R1: '' | adc | pwrs (uploaded in that tab)
+  await addColumn(env, "ALTER TABLE files ADD COLUMN rp_key TEXT");                                // R1: ADC model key from the chip, NULL = not worked out
+  const nk = await env.DB.prepare("SELECT id, data FROM files WHERE rp_key IS NULL LIMIT 200").all();
+  for (const f of nk.results) await env.DB.prepare("UPDATE files SET rp_key = ? WHERE id = ?").bind(adcKey(bytesOf(f.data)), f.id).run();
   const old = await env.DB.prepare("SELECT id, data, preset FROM files WHERE sum IS NULL LIMIT 200").all();
   for (const f of old.results) {                                                                 // files from before W5
     const c = sumOf(bytesOf(f.data), f.preset);
@@ -162,6 +167,15 @@ async function ensureSchema(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_models (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL,
     family_id INTEGER NOT NULL, overrides TEXT NOT NULL DEFAULT '{}', user_id INTEGER, updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(kind, key))`).run();
   schemaOk = true;
+}
+
+/* ADC log EEPROM (4 KB): main software stock no. at 0xF55 = 3 big-endian words W0 W1 W2, written W2 W1 W0 -> 10 digits.
+   model key = first 5 digits, '' = not an ADC log */
+function adcKey(b) {
+  if (!b || b.length !== 4096) return "";
+  const w = (a) => (b[a] << 8) | b[a + 1];
+  const st = String(w(0xF59)).padStart(2, "0") + String(w(0xF57)).padStart(4, "0") + String(w(0xF55)).padStart(4, "0");
+  return /^\d{10}$/.test(st) ? st.slice(0, 5) : "";
 }
 
 function bytesOf(v) {                       // D1 returns BLOB as Array<number> or ArrayBuffer
@@ -390,16 +404,39 @@ async function rpModelDelete(req, env, id) {
 }
 /* bundle {families: [{kind, name, profile}], models: [{kind, key, name, family}]} (family = family name)
    import: a family with the same kind + name gets the profile as its draft (Publish to use), a new one is created as draft; models are upserted by kind + key */
-async function rpExport(req, env) {
-  const fs = (await env.DB.prepare("SELECT id, kind, name, profile, draft FROM rp_families ORDER BY kind, name").all()).results;
-  const ms = (await env.DB.prepare("SELECT m.kind, m.key, m.name, f.name AS family, m.overrides FROM rp_models m JOIN rp_families f ON f.id = m.family_id ORDER BY m.kind, m.key").all()).results;
+/* R1 report files of one kind, each with its zone:
+   device file -> role of the user who paired the device (design / rqa / service / admin), uploaded in the tab -> "upload"
+   ADC files from devices are found by the key read from the chip (a model of that key exists); uploads carry the kind */
+const ZONE_OF = { super: "admin", admin: "admin", design: "design", rqa: "rqa", service: "service" };
+async function rpFiles(req, env, u, url) {
+  const kind = url.searchParams.get("kind");
+  if (!RP_KINDS.includes(kind)) return fail(req, 400, "bad_request");
+  const r = await env.DB.prepare(
+    `SELECT f.id, f.name, f.size, f.source, f.device_id, f.created_at, f.rp_kind, f.rp_key, d.name AS device_name, pu.role AS pair_role, u.name AS user_name,
+            m.name AS model_name
+       FROM files f LEFT JOIN devices d ON d.id = f.device_id LEFT JOIN users pu ON pu.id = d.paired_by LEFT JOIN users u ON u.id = f.user_id
+       LEFT JOIN rp_models m ON m.kind = ? AND m.key = f.rp_key
+      WHERE f.rp_kind = ? OR (f.rp_kind = '' AND f.device_id IS NOT NULL AND m.id IS NOT NULL)
+      ORDER BY f.created_at DESC LIMIT 500`).bind(kind, kind).all();
+  let rows = r.results.map((f) => ({ ...f, zone: f.rp_kind && !f.device_id ? "upload" : ZONE_OF[f.pair_role] || "other" }));
+  if (u.role === "service") rows = rows.filter((f) => f.zone === "service");
+  return json(req, { files: rows });
+}
+async function rpExport(req, env, url) {
+  const k = url.searchParams.get("kind"), only = RP_KINDS.includes(k) ? k : null;
+  let fs = (await env.DB.prepare("SELECT id, kind, name, profile, draft FROM rp_families ORDER BY kind, name").all()).results;
+  let ms = (await env.DB.prepare("SELECT m.kind, m.key, m.name, f.name AS family, m.overrides FROM rp_models m JOIN rp_families f ON f.id = m.family_id ORDER BY m.kind, m.key").all()).results;
+  if (only) { fs = fs.filter((f) => f.kind === only); ms = ms.filter((m) => m.kind === only); }
   return json(req, { format: "epd-report-profiles", version: 1,
     families: fs.map((f) => ({ kind: f.kind, name: f.name, profile: JSON.parse(f.draft || f.profile) })),
     models: ms.map((m) => ({ kind: m.kind, key: m.key, name: m.name, family: m.family, overrides: JSON.parse(m.overrides || "{}") })) });
 }
-async function rpImport(req, env, u) {
+async function rpImport(req, env, u, url) {
   const b = await body(req);
-  const fams = Array.isArray(b.families) ? b.families : [], mods = Array.isArray(b.models) ? b.models : [];
+  const k = url.searchParams.get("kind"), only = RP_KINDS.includes(k) ? k : null;     // import in the ADC tab takes ADC entries only
+  let fams = Array.isArray(b.families) ? b.families : [], mods = Array.isArray(b.models) ? b.models : [];
+  const other = only ? fams.filter((f) => f.kind !== only).length + mods.filter((m) => m.kind !== only).length : 0;
+  if (only) { fams = fams.filter((f) => f.kind === only); mods = mods.filter((m) => m.kind === only); }
   if (fams.length > 200 || mods.length > 2000) return fail(req, 400, "too_big");
   const out = { families_new: 0, families_draft: 0, models: 0, skipped: [] };
   for (const f of fams) {
@@ -418,7 +455,7 @@ async function rpImport(req, env, u) {
       .bind(kind, key, name, f.id, ov, u.id, now()).run();
     out.models++;
   }
-  return json(req, { ok: true, ...out });
+  return json(req, { ok: true, ...out, other_kind: other });
 }
 
 // ---------- routes: devices (web) ----------
@@ -465,7 +502,7 @@ async function unpairDevice(req, env, id) {
 // ---------- routes: files + jobs (web) ----------
 async function listFiles(req, env, u) {
   const r = await env.DB.prepare(
-    `SELECT f.id, f.name, f.size, f.preset, f.sum, f.sum_ok, f.source, f.device_id, f.created_at, u.name AS user_name, d.name AS device_name
+    `SELECT f.id, f.name, f.size, f.preset, f.sum, f.sum_ok, f.source, f.device_id, f.created_at, f.rp_kind, u.name AS user_name, d.name AS device_name
        FROM files f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN devices d ON d.id = f.device_id
       ${u.role === "service" ? `WHERE f.device_id IN (${SVC_DEVS})` : ""}
       ORDER BY f.created_at DESC LIMIT 300`).all();
@@ -485,9 +522,10 @@ async function uploadFile(req, env, u, url) {
   const src = from ? await env.DB.prepare("SELECT device_id FROM files WHERE id = ?").bind(from).first() : null;
   const dev = src && src.device_id ? src.device_id : null;
   const c = sumOf(data, preset);
-  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'web', ?, ?, ?)")
-    .bind(name, data.length, data, preset, c.sum, c.ok, dev, u.id, now()).run();
-  return json(req, { ok: true, id: r.meta.last_row_id, name, preset, device_id: dev });
+  const kind = RP_KINDS.includes(url.searchParams.get("kind")) && !dev ? url.searchParams.get("kind") : "";   // R1: uploaded in the ADC / PWRs tab
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, user_id, created_at, rp_kind, rp_key) VALUES (?, ?, ?, ?, ?, ?, 'web', ?, ?, ?, ?, ?)")
+    .bind(name, data.length, data, preset, c.sum, c.ok, dev, u.id, now(), kind, adcKey(data)).run();
+  return json(req, { ok: true, id: r.meta.last_row_id, name, preset, device_id: dev, rp_kind: kind });
 }
 async function fileBytes(req, env, id, u) {
   const f = await env.DB.prepare("SELECT name, data FROM files WHERE id = ?" +
@@ -591,8 +629,8 @@ async function devUpload(req, env, d, url) {
   const name = cleanName(url.searchParams.get("name"));
   const preset = presetFor(url.searchParams.get("preset"), name, data.length);
   const c = sumOf(data, preset);
-  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'device', ?, ?)")
-    .bind(name, data.length, data, preset, c.sum, c.ok, d.id, now()).run();
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, created_at, rp_key) VALUES (?, ?, ?, ?, ?, ?, 'device', ?, ?, ?)")
+    .bind(name, data.length, data, preset, c.sum, c.ok, d.id, now(), adcKey(data)).run();
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
 
@@ -639,10 +677,11 @@ async function route(req, env) {
       if (p.startsWith("/api/rp/")) {
         if (p === "/api/rp/families" && M === "GET") return rpFamilies(req, env);
         if (p === "/api/rp/models" && M === "GET") return rpModels(req, env);
+        if (p === "/api/rp/files" && M === "GET") return rpFiles(req, env, u, url);
         if ((m = p.match(/^\/api\/rp\/families\/(\d+)$/)) && M === "GET") return rpFamily(req, env, Number(m[1]));
         if (!canManage(u)) return fail(req, 403, "admin_only");
-        if (p === "/api/rp/export" && M === "GET") return rpExport(req, env);
-        if (p === "/api/rp/import" && M === "POST") return rpImport(req, env, u);
+        if (p === "/api/rp/export" && M === "GET") return rpExport(req, env, url);
+        if (p === "/api/rp/import" && M === "POST") return rpImport(req, env, u, url);
         if (p === "/api/rp/families" && M === "POST") return rpFamilyCreate(req, env, u);
         if ((m = p.match(/^\/api\/rp\/families\/(\d+)$/))) {
           if (M === "PUT") return rpFamilySave(req, env, u, Number(m[1]));
