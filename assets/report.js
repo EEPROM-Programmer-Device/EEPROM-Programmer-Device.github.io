@@ -77,7 +77,10 @@ function rpSym(sym, x, y, c) {
     default: return `<circle cx="${x}" cy="${y}" r="1.8" fill="${c}"/>`;
   }
 }
-function rpGraph(P, g, b, n) {
+/* model can hide graph items: overrides.hide = ["g0:human", "g1:vac_mode", "g0:lv:100% Humidity", ...] (g<graph index>) */
+const rpItemKey = (gi, it) => `g${gi}:${it.s}`, rpLevelKey = (gi, lv) => `g${gi}:lv:${lv.label}`;
+function rpGraph(P, g, b, n, gi = 0) {
+  const hide = new Set(P.hide || []);
   const { W, H, L, R, T, B } = RPG, pts = P.log.points, pw = W - L - R, ph = H - T - B;
   const [y0, y1] = g.y, dx = pw / pts;
   const X = (i) => (P.log.newestFirst ? L + pw - (i + 0.5) * dx : L + (i + 0.5) * dx);
@@ -100,12 +103,13 @@ function rpGraph(P, g, b, n) {
   out.push(`<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#000" stroke-width="0.8"/>`,
     `<text x="${L + pw / 2}" y="${H - 8}" text-anchor="middle" ${RP_AX}>${esc(P.log.label || "")}</text>`);
   for (const lv of g.levels || []) {
+    if (hide.has(rpLevelKey(gi, lv))) continue;
     out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(lv.y)}" y2="${Y(lv.y)}" stroke="${lv.color}" stroke-width="1" ${lv.dash ? 'stroke-dasharray="5 4"' : ""}/>`);
     lab.push([lv.y, lv.label, lv.color]);
   }
   for (const it of g.items) {
     const s = P.series[it.s];
-    if (!s) continue;
+    if (!s || hide.has(rpItemKey(gi, it))) continue;
     const name = s.name || it.s, c = it.color || "#000";
     const val = (i) => (i < n ? rpValue(P, s, b, i) : null);
     if (it.type === "line" || it.type === "levelmap" || it.type === "vacline") {
@@ -199,7 +203,7 @@ function rpRender(P, b, info) {
   }
   if (P.counters) pg1.push(`<table class="rp-tbl rp-cnt"><tbody>${P.counters.map((c) =>
     `<tr><th>${esc(c.name)}</th><td>${rpWord(b, rpN(c.addr)) * (c.mul || 1)} ${esc(c.unit || "")}</td></tr>`).join("")}</tbody></table>`);
-  (P.graphs || []).forEach((g, i) => (i === 0 ? pg1 : pg2).push(rpGraph(P, g, b, n)));
+  (P.graphs || []).forEach((g, i) => (i === 0 ? pg1 : pg2).push(rpGraph(P, g, b, n, i)));
   if (P.errors) {
     const e = P.errors;
     pg3.push(`<table class="rp-tbl rp-err"><thead><tr><th>Passed days &amp; total frequency</th><th>Day from 1st</th><th>Day from last</th><th>Total frequency</th></tr></thead>
@@ -421,22 +425,52 @@ async function rpModelDialog(m = {}) {
   if (!fams.length) { toast(`No ${name} family yet. Import a JSON file in ${name} settings first.`, true); return false; }
   const adc = kind === "adc";
   const keyHelp = adc ? "5 digits = first 5 of the main stock no. read from the chip (e.g. 61531)" : "EEPROM drawing no. read from the chip (e.g. HH0009122B)";
-  return ask(m.id ? `Edit ${name} model` : `Add ${name} model`, `
+  const saved = ask(m.id ? `Edit ${name} model` : `Add ${name} model`, `
     <label class="form">Model key <span class="hint">${keyHelp}</span>
       <input name="key" required value="${esc(m.key || "")}" ${adc ? 'inputmode="numeric" pattern="\\d{5}" maxlength="5"' : 'maxlength="20" pattern="[A-Za-z0-9]{4,20}"'} autocomplete="off"></label>
     <label class="form">Name <span class="hint">shown as Card Type on the report</span>
       <input name="name" required maxlength="60" value="${esc(m.name || "")}" autocomplete="off"></label>
     <label class="form">Family <span class="hint">EEPROM map + how to decode and draw</span>
       <select name="fam">${fams.map((f) => `<option value="${f.id}"${f.id === m.family_id ? " selected" : ""}>${esc(f.name)}${f.version ? "" : " (not published)"}</option>`).join("")}</select></label>
+    <div class="form"><span>Show on the graphs <span class="hint">untick what this model does not have</span></span><div id="rp-show" class="rp-show">Loading…</div></div>
     <p id="dlg-msg" class="msg"></p>`,
     { ok: m.id ? "Save" : "Add model", onOk: async (f) => {
-      const json = { kind, key: f.key.value.trim(), name: f.name.value.trim(), family_id: Number(f.fam.value), overrides: m.overrides || {} };
+      const hide = [...document.querySelectorAll("#rp-show input[data-k]")].filter((c) => !c.checked).map((c) => c.dataset.k);
+      const overrides = { ...(m.overrides || {}) };
+      if (hide.length) overrides.hide = hide; else delete overrides.hide;
+      const json = { kind, key: f.key.value.trim(), name: f.name.value.trim(), family_id: Number(f.fam.value), overrides };
       try {
         await api("/api/rp/models" + (m.id ? "/" + m.id : ""), { method: m.id ? "PUT" : "POST", json });
         toast((m.id ? "Saved " : "Added ") + json.key + " · " + json.name);
         return "";
       } catch (e) { return errText(e); }
     } });
+  $("#dlg").classList.add("dlg-wide");
+  const fill = async () => {                             // checkbox per graph item of the chosen family (ticked = shown)
+    const box = $("#rp-show"), fid = Number($("#dlg-form").fam.value);
+    try {
+      const fam = await rpFamilyProfile(fid), P = fam.profile && fam.profile.graphs ? fam.profile : fam.draft || {};
+      const hide = new Set(m.family_id === fid || !m.family_id ? (m.overrides || {}).hide || [] : []);
+      box.innerHTML = (P.graphs || []).map((g, gi) => {
+        const seen = new Set(), rows = [];
+        for (const lv of g.levels || []) rows.push([rpLevelKey(gi, lv), lv.label]);
+        for (const it of g.items) { const k = rpItemKey(gi, it); if (!seen.has(k)) { seen.add(k); rows.push([k, (P.series[it.s] || {}).name || it.s]); } }
+        return `<fieldset><legend>Graph ${gi + 1}: ${esc(g.title)} <button type="button" class="linkbtn" data-all="${gi}">all</button> · <button type="button" class="linkbtn" data-none="${gi}">none</button></legend>
+          ${rows.map(([k, t]) => `<label><input type="checkbox" data-k="${esc(k)}" data-g="${gi}"${hide.has(k) ? "" : " checked"}> ${esc(t)}</label>`).join("")}</fieldset>`;
+      }).join("") || '<span class="muted">This family has no graphs.</span>';
+    } catch (e) { box.textContent = errText(e); }
+  };
+  $("#dlg-form").fam.addEventListener("change", fill);
+  $("#rp-show").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-all], button[data-none]");
+    if (!b) return;
+    const g = b.dataset.all ?? b.dataset.none;
+    document.querySelectorAll(`#rp-show input[data-g="${g}"]`).forEach((c) => { c.checked = b.dataset.all != null; });
+  });
+  fill();
+  const done = await saved;
+  $("#dlg").classList.remove("dlg-wide");
+  return done;
 }
 $("#rp-mod-add").addEventListener("click", async () => { if (await rpModelDialog({ kind: RP.kind })) rpAdminList(); });
 $("#rp-mod-rows").addEventListener("click", async (ev) => {

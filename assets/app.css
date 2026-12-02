@@ -159,6 +159,15 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 /* dialog + toast */
 .dlg { color: var(--fg); padding: 0; width: min(420px, calc(100vw - 32px)); background: #0d131d; }
 .dlg::backdrop { background: rgba(0,0,0,.6); }
+.dlg.dlg-wide { width: min(760px, calc(100vw - 32px)); }
+.dlg.dlg-wide form { max-height: calc(100vh - 60px); overflow-y: auto; }
+.rp-show { display: flex; flex-direction: column; gap: 10px; }
+.rp-show fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 12px; }
+.rp-show legend { font-size: 13px; color: var(--head); padding: 0 6px; }
+.rp-show label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fg); }
+.rp-show input { width: auto; }
+.linkbtn { background: none; border: 0; color: var(--cyan, #38d6ff); font-size: 12px; cursor: pointer; padding: 0 2px; text-decoration: underline; }
 .dlg form { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 .dlg #dlg-body { display: flex; flex-direction: column; gap: 10px; }
 .dlg-btns { display: flex; flex-direction: row-reverse; justify-content: flex-start; gap: 8px; }
@@ -284,3 +293,5 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 /* report bar (model, SKU, zoom, PDF) stays under the top bar while scrolling a zoomed report */
 .rp-bar { position: sticky; top: calc(var(--top-h, 60px) + env(safe-area-inset-top, 0px)); z-index: 4; background: rgba(12,17,26,.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .rp-paper.rp-dragging, .rp-paper.rp-dragging * { cursor: grabbing !important; user-select: none; }
+.dlg .rp-show label { flex-direction: row !important; align-items: center; justify-content: flex-start; text-align: left; gap: 7px; font-size: 13px; margin: 0; }
+.dlg .rp-show input[type="checkbox"] { width: 15px; height: 15px; margin: 0; flex: none; accent-color: #36f1a0; }
