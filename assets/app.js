@@ -23,10 +23,10 @@ const canManage = () => !!me && (me.role === "super" || me.role === "admin");
    size: from the file length / checksum address: "none" = preset without SUM, "-" = preset not known */
 function presetCells(f) {
   const p = presetOf(f.preset);
-  const kbit = f.size % 128 ? 0 : f.size / 128;   // always from the file length (bytes x 8 / 1024), like the checksum comes from the file
+  const n = f.size || 0, kbit = n % 128 ? 0 : n / 128;   // always from the file length (bytes x 8 / 1024), like the checksum comes from the file
   const sz = kbit ? `${kbit} kbit` : "-";
   const ck = !p ? `<span class="muted">-</span>` : p[2] ? `<span class="mono">${hex(p[2], 3)}</span>` : `<span class="muted">none</span>`;
-  return `<td class="nowrap" data-l="Address size"><span class="small">${sz}</span></td><td class="nowrap" data-l="Address checksum"><span class="small">${ck}</span></td>`;
+  return `<td class="c" data-l="Address size"><span class="small">${sz}</span></td><td class="c" data-l="Address checksum"><span class="small">${ck}</span></td>`;
 }
 const hex = (n, w) => n.toString(16).toUpperCase().padStart(w, "0");
 /* checksum cell (W5): "AB10h" = SUM bytes stored in the file, red when they do not match the calculated SUM,
@@ -365,13 +365,14 @@ async function loadDevice() {
     const again = (j.status === "rejected" || j.status === "cancelled") && !j.file_gone;
     return `<tr>
       <td class="name">${esc(j.file_name || "(file)")}${j.kind === "master" ? ' <span class="pill violet">as Master</span>' : ""}${j.file_gone ? ' <span class="pill grey">deleted</span>' : ""}</td>
-      <td class="nowrap">${j.file_gone ? `<span class="small muted">-</span>` : sumCell(j.file_sum, j.file_sum_ok)}</td>
+      ${presetCells(j.file_gone ? {} : { preset: j.file_preset, size: j.file_size || 0 })}
+      <td class="c">${j.file_gone ? `<span class="small muted">-</span>` : sumCell(j.file_sum, j.file_sum_ok)}</td>
       <td><span class="pill ${c}">${esc(t)}</span>${j.note ? ` <span class="small">${esc(j.note)}</span>` : ""}</td>
-      <td class="small">${esc(j.user_name || "-")}</td>
-      <td class="small">${esc(ago(j.updated_at))}</td>
+      <td class="c small">${esc(j.user_name || "-")}</td>
+      <td class="c small">${esc(ago(j.updated_at))}</td>
       <td class="act">${!canEdit() ? "" : j.status === "pending" ? `<button class="btn sm" data-cancel="${j.id}" type="button">Cancel</button>` : ""}${again && canEdit() ? `<button class="btn sm" data-again="${j.id}" type="button">Send again</button>` : ""}</td>
     </tr>`;
-  }).join("") : `<tr><td colspan="6" class="empty">Nothing sent to this device yet.</td></tr>`;
+  }).join("") : `<tr><td colspan="8" class="empty">Nothing sent to this device yet.</td></tr>`;
 }
 
 $("#dv-btns").addEventListener("click", (ev) => {
@@ -414,13 +415,13 @@ function fileRows(list, mode) {
   return list.map((f) => `
     <tr>
       <td class="name">${esc(f.name)}</td>
-      <td class="num" data-l="Size">${esc(size(f.size))}</td>
+      <td class="c mono" data-l="Size">${esc(size(f.size))}</td>
       ${presetCells(f)}
-      <td class="nowrap" data-l="Checksum">${sumCell(f.sum, f.sum_ok)}</td>
-      <td data-l="${mode === "computer" ? "Added by" : "Kind"}">${mode === "computer" ? `<span class="small">${esc(f.user_name || "-")}</span>`
+      <td class="c" data-l="Checksum">${sumCell(f.sum, f.sum_ok)}</td>
+      <td class="c" data-l="${mode === "computer" ? "Added by" : "Kind"}">${mode === "computer" ? `<span class="small">${esc(f.user_name || "-")}</span>`
         : f.source === "device" ? `<span class="pill cyan">from device</span>`
         : `<span class="pill violet">edited</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
-      <td class="small" data-l="Added">${esc(when(f.created_at))}</td>
+      <td class="c small" data-l="Added">${esc(when(f.created_at))}</td>
       <td class="act">
         ${!canEdit() ? `<button class="btn sm" data-dl="${f.id}" type="button">Download</button>`
           : `<a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button>${mode === "computer" ? ""

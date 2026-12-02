@@ -138,11 +138,16 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl .num { text-align: right; font-family: var(--f-mono); font-size: 13px; }
 /* buttons wrap onto 2-3 lines on a narrow screen instead of squeezing the name */
-.tbl .act { text-align: right; white-space: normal; }
+.tbl .act { text-align: right; white-space: nowrap; }
 .tbl .act .btn { margin: 3px 0 3px 6px; white-space: nowrap; }
 .tbl .name { font-family: var(--f-mono); font-size: 13px; color: var(--head); overflow-wrap: anywhere; min-width: 22ch; }
 .tbl .small { font-size: 12.5px; color: var(--muted); }
 .tbl .nowrap { white-space: nowrap; }
+/* file tables: middle columns centered and only as wide as their content, so the Name column gets the rest (long names later) */
+.tbl .c { text-align: center; white-space: nowrap; width: 1%; }
+.tbl th.c { white-space: normal; }
+.tbl th.hc { text-align: center; }   /* header centered, its data stays left (File, Status) */
+.tbl td.act { width: 1%; }
 .pill { display: inline-block; font: 500 11.5px var(--f-mono); padding: 1px 9px; border: 1px solid currentColor; border-radius: 99px; white-space: nowrap; }
 .pill.green { color: var(--accent); } .pill.cyan { color: var(--cyan); } .pill.violet { color: var(--violet); }
 .pill.amber { color: var(--amber); } .pill.red { color: var(--red); } .pill.grey { color: var(--muted); }
@@ -198,14 +203,16 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
 @media (max-width: 900px) {
   .tbl th, .tbl td { padding-left: 8px; padding-right: 8px; }
+}
+@media (max-width: 1320px) {
   /* file tables on a narrow screen: one block per file = full name on top, details in a row, buttons wrap below */
   .tbl:has(.file-rows) thead { display: none; }
   .file-rows tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding: 12px 8px; border-bottom: 1px solid var(--line); }
   .file-rows tr:last-child { border-bottom: 0; }
-  .file-rows td { border: 0; padding: 0; text-align: left; }
+  .file-rows td, .file-rows td.c, .file-rows td.act { border: 0; padding: 0; text-align: left; width: auto; }
   .file-rows td.name { flex-basis: 100%; min-width: 0; font-size: 14px; }
   .file-rows td[data-l]::before { content: attr(data-l); display: block; font: 500 10.5px var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-  .file-rows td.act { flex-basis: 100%; text-align: left; padding-top: 4px; }
+  .file-rows td.act { flex-basis: 100%; text-align: left; padding-top: 4px; white-space: normal; }
   .file-rows td.act .btn { margin: 3px 6px 3px 0; }
   .file-rows td.empty { flex-basis: 100%; }
 }
