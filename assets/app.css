@@ -210,6 +210,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   .file-rows tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding: 12px 8px; border-bottom: 1px solid var(--line); }
   .file-rows tr:last-child { border-bottom: 0; }
   .file-rows td, .file-rows td.c, .file-rows td.act { border: 0; padding: 0; text-align: left; width: auto; }
+  .file-rows td.c { text-align: center; }   /* value centered under its label */
   .file-rows td.name { flex-basis: 100%; min-width: 0; font-size: 14px; }
   .file-rows td[data-l]::before { content: attr(data-l); display: block; font: 500 10.5px var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .file-rows td.act { flex-basis: 100%; text-align: left; padding-top: 4px; white-space: normal; }
