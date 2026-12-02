@@ -70,7 +70,7 @@ input:focus, select:focus { outline: 2px solid rgba(56,214,255,.5); outline-offs
 .top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: rgba(5,7,11,.82);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
-.top-in { max-width: 1080px; margin: 0 auto; padding-block: 10px;
+.top-in { max-width: 1600px; margin: 0 auto; padding-block: 10px;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
   display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .brand { font: 700 16px var(--f-disp); color: var(--head); text-decoration: none; display: inline-flex; align-items: center; gap: 10px; }
@@ -84,7 +84,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .tabs a.on { color: var(--head); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .me { display: flex; align-items: center; gap: 8px; }
 .me-name { font-size: 13px; color: var(--muted); max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wrap { max-width: 1080px; margin: 0 auto; padding-block: 28px 56px;
+.wrap { max-width: 1600px; margin: 0 auto; padding-block: 28px 56px;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .view { display: flex; flex-direction: column; gap: 18px; }
 .vhead { display: flex; flex-direction: column; gap: 6px; }
@@ -133,13 +133,14 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .table-wrap { overflow-x: auto; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tbl th { text-align: left; font: 500 11.5px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
-  padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: bottom; }   /* long headers may take 2 lines */
 .tbl td { padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl .num { text-align: right; font-family: var(--f-mono); font-size: 13px; }
-.tbl .act { text-align: right; white-space: nowrap; }
-.tbl .act .btn + .btn { margin-left: 6px; }
-.tbl .name { font-family: var(--f-mono); font-size: 13px; color: var(--head); overflow-wrap: anywhere; }
+/* buttons wrap onto 2-3 lines on a narrow screen instead of squeezing the name */
+.tbl .act { text-align: right; white-space: normal; }
+.tbl .act .btn { margin: 3px 0 3px 6px; white-space: nowrap; }
+.tbl .name { font-family: var(--f-mono); font-size: 13px; color: var(--head); overflow-wrap: anywhere; min-width: 22ch; }
 .tbl .small { font-size: 12.5px; color: var(--muted); }
 .tbl .nowrap { white-space: nowrap; }
 .pill { display: inline-block; font: 500 11.5px var(--f-mono); padding: 1px 9px; border: 1px solid currentColor; border-radius: 99px; white-space: nowrap; }
@@ -195,6 +196,19 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   align-items: center; flex-wrap: wrap; background: rgba(13,19,29,.94); }
 .ed-foot #ed-count { flex: 1; min-width: 160px; }
 
+@media (max-width: 900px) {
+  .tbl th, .tbl td { padding-left: 8px; padding-right: 8px; }
+  /* file tables on a narrow screen: one block per file = full name on top, details in a row, buttons wrap below */
+  .tbl:has(.file-rows) thead { display: none; }
+  .file-rows tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding: 12px 8px; border-bottom: 1px solid var(--line); }
+  .file-rows tr:last-child { border-bottom: 0; }
+  .file-rows td { border: 0; padding: 0; text-align: left; }
+  .file-rows td.name { flex-basis: 100%; min-width: 0; font-size: 14px; }
+  .file-rows td[data-l]::before { content: attr(data-l); display: block; font: 500 10.5px var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .file-rows td.act { flex-basis: 100%; text-align: left; padding-top: 4px; }
+  .file-rows td.act .btn { margin: 3px 6px 3px 0; }
+  .file-rows td.empty { flex-basis: 100%; }
+}
 @media (max-width: 640px) {
   .pair { grid-template-columns: 1fr; }
   .me-name { display: none; }

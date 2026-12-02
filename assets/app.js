@@ -26,7 +26,7 @@ function presetCells(f) {
   const kbit = f.size % 128 ? 0 : f.size / 128;   // always from the file length (bytes x 8 / 1024), like the checksum comes from the file
   const sz = kbit ? `${kbit} kbit` : "-";
   const ck = !p ? `<span class="muted">-</span>` : p[2] ? `<span class="mono">${hex(p[2], 3)}</span>` : `<span class="muted">none</span>`;
-  return `<td class="nowrap"><span class="small">${sz}</span></td><td class="nowrap"><span class="small">${ck}</span></td>`;
+  return `<td class="nowrap" data-l="Address size"><span class="small">${sz}</span></td><td class="nowrap" data-l="Address checksum"><span class="small">${ck}</span></td>`;
 }
 const hex = (n, w) => n.toString(16).toUpperCase().padStart(w, "0");
 /* checksum cell (W5): "AB10h" = SUM bytes stored in the file, red when they do not match the calculated SUM,
@@ -414,13 +414,13 @@ function fileRows(list, mode) {
   return list.map((f) => `
     <tr>
       <td class="name">${esc(f.name)}</td>
-      <td class="num">${esc(size(f.size))}</td>
+      <td class="num" data-l="Size">${esc(size(f.size))}</td>
       ${presetCells(f)}
-      <td class="nowrap">${sumCell(f.sum, f.sum_ok)}</td>
-      <td>${mode === "computer" ? `<span class="small">${esc(f.user_name || "-")}</span>`
+      <td class="nowrap" data-l="Checksum">${sumCell(f.sum, f.sum_ok)}</td>
+      <td data-l="${mode === "computer" ? "Added by" : "Kind"}">${mode === "computer" ? `<span class="small">${esc(f.user_name || "-")}</span>`
         : f.source === "device" ? `<span class="pill cyan">from device</span>`
         : `<span class="pill violet">edited</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
-      <td class="small">${esc(when(f.created_at))}</td>
+      <td class="small" data-l="Added">${esc(when(f.created_at))}</td>
       <td class="act">
         ${!canEdit() ? `<button class="btn sm" data-dl="${f.id}" type="button">Download</button>`
           : `<a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button>${mode === "computer" ? ""
