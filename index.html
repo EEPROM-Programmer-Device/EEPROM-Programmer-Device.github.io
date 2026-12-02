@@ -196,20 +196,14 @@
           <button class="btn" id="rp-export" type="button">Export JSON</button>
           <p id="rp-admin-msg" class="msg" role="status"></p>
         </div>
-        <div class="panel table-wrap">
-          <table class="tbl">
-            <thead><tr><th>Family</th><th class="c">Published</th><th class="c">Draft</th><th class="c">Models</th><th class="c">Updated by</th><th class="act"></th></tr></thead>
-            <tbody id="rp-fam-rows"></tbody>
-          </table>
-        </div>
         <div class="rp-modhead">
-          <h3 class="sub">Models</h3>
+          <h3 class="sub">Families and their models <span class="hint">tap a family to open its models</span></h3>
           <button class="btn primary sm" id="rp-mod-add" type="button">+ Add model</button>
         </div>
         <div class="panel table-wrap">
-          <table class="tbl">
-            <thead><tr><th class="c">Model key</th><th class="hc">Name</th><th class="c">Family</th><th class="c">Changes</th><th class="c">Updated by</th><th class="act"></th></tr></thead>
-            <tbody id="rp-mod-rows"></tbody>
+          <table class="tbl rp-famtbl">
+            <thead><tr><th class="hc">Family</th><th class="c">Models</th><th class="c">Published</th><th class="c">Draft</th><th class="c">Updated by</th><th class="act"></th></tr></thead>
+            <tbody id="rp-fam-rows"></tbody>
           </table>
         </div>
       </div>

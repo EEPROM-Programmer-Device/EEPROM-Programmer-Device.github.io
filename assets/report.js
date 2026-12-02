@@ -54,7 +54,7 @@ function rpValue(P, s, b, i) {
     case "bit": return (byte >> s.bit) & 1;
     case "nibble": return ((s.hi ? byte >> 4 : byte) & 15) * (s.mul || 1);
     case "table": { if (!byte) return null; const t = (P.tables || {})[s.table]; return t ? t[byte] ?? null : null; }
-    case "volt": return byte ? (vs * byte / 255) / P.volt.ratio / P.volt.peak : null;
+    case "volt": return byte ? ((P.volt.vs ?? vs) * byte / 255) / P.volt.ratio / P.volt.peak : null;   // vs: 3.3 V boards (FUJI, HOSHI H10)
     default: return byte;
   }
 }
@@ -79,6 +79,7 @@ function rpSym(sym, x, y, c) {
 }
 /* model can hide graph items: overrides.hide = ["g0:human", "g1:vac_mode", "g0:lv:100% Humidity", ...] (g<graph index>) */
 const rpItemKey = (gi, it) => `g${gi}:${it.s}`, rpLevelKey = (gi, lv) => `g${gi}:lv:${lv.label}`;
+const rpCntKey = (c) => "cnt:" + c.name, rpErrKey = (nm) => "err:" + nm;
 function rpGraph(P, g, b, n, gi = 0) {
   const hide = new Set(P.hide || []);
   const { W, H, L, R, T, B } = RPG, pts = P.log.points, pw = W - L - R, ph = H - T - B;
@@ -201,24 +202,28 @@ function rpRender(P, b, info) {
     }
     pg1.push(`<table class="rp-tbl rp-hist"><thead><tr><th>History</th><th>Code</th><th>Failure history</th><th>Elapse</th></tr></thead><tbody>${rows.join("")}</tbody></table>`);
   }
-  if (P.counters) pg1.push(`<table class="rp-tbl rp-cnt"><tbody>${P.counters.map((c) =>
+  // the model can hide table rows too: "cnt:<name>", "err:<name>", "cool:F" / "cool:R" (overrides.hide)
+  const hide = new Set(P.hide || []);
+  const cnts = (P.counters || []).filter((c) => !hide.has(rpCntKey(c)));
+  if (cnts.length) pg1.push(`<table class="rp-tbl rp-cnt"><tbody>${cnts.map((c) =>
     `<tr><th>${esc(c.name)}</th><td>${rpWord(b, rpN(c.addr)) * (c.mul || 1)} ${esc(c.unit || "")}</td></tr>`).join("")}</tbody></table>`);
   (P.graphs || []).forEach((g, i) => (i === 0 ? pg1 : pg2).push(rpGraph(P, g, b, n, i)));
   if (P.errors) {
-    const e = P.errors;
-    pg3.push(`<table class="rp-tbl rp-err"><thead><tr><th>Passed days &amp; total frequency</th><th>Day from 1st</th><th>Day from last</th><th>Total frequency</th></tr></thead>
-      <tbody>${e.names.map((nm, i) => `<tr><th>${esc(nm)}</th><td>${rpWord(b, rpN(e.first) + 2 * i)}</td><td>${rpWord(b, rpN(e.last) + 2 * i)}</td><td>${rpWord(b, rpN(e.count) + 2 * i)}</td></tr>`).join("")}</tbody></table>`);
+    const e = P.errors;                                   // row i keeps its own address even when rows above it are hidden
+    const rows = e.names.map((nm, i) => [nm, i]).filter(([nm]) => !hide.has(rpErrKey(nm)));
+    if (rows.length) pg3.push(`<table class="rp-tbl rp-err"><thead><tr><th>Passed days &amp; total frequency</th><th>Day from 1st</th><th>Day from last</th><th>Total frequency</th></tr></thead>
+      <tbody>${rows.map(([nm, i]) => `<tr><th>${esc(nm)}</th><td>${rpWord(b, rpN(e.first) + 2 * i)}</td><td>${rpWord(b, rpN(e.last) + 2 * i)}</td><td>${rpWord(b, rpN(e.count) + 2 * i)}</td></tr>`).join("")}</tbody></table>`);
   }
   const h = pg3;
   if (P.cooling) {
     const c = P.cooling, per = 7;
-    for (let blk = 0; blk * per < c.days; blk++) {
+    const sides = [["F", c.f], ["R", c.r]].filter(([s, a]) => a && !hide.has("cool:" + s));   // BONA = F + R valve, others = F only
+    for (let blk = 0; sides.length && blk * per < c.days; blk++) {
       const ds = []; for (let d = Math.min(c.days, (blk + 1) * per); d > blk * per; d--) ds.push(d);
-      const head = `<tr><th rowspan="2">${esc(c.title || "Cooling")}</th>${ds.map((d) => `<th colspan="2">${d} Days ago</th>`).join("")}</tr>
-        <tr>${ds.map(() => "<th>F</th><th>R</th>").join("")}</tr>`;
-      const body = c.ranges.map((rg, r) => `<tr><th>${esc(rg)}</th>${ds.map((d) => {
-        const f = b[rpN(c.f) + 4 * (d - 1) + r] * c.mul, rr = b[rpN(c.r) + 4 * (d - 1) + r] * c.mul;
-        return `<td>${f} ${esc(c.unit)}</td><td>${rr} ${esc(c.unit)}</td>`; }).join("")}</tr>`).join("");
+      const head = `<tr><th rowspan="2">${esc(c.title || "Cooling")}</th>${ds.map((d) => `<th colspan="${sides.length}">${d} Days ago</th>`).join("")}</tr>
+        <tr>${ds.map(() => sides.map(([s]) => `<th>${s}</th>`).join("")).join("")}</tr>`;
+      const body = c.ranges.map((rg, r) => `<tr><th>${esc(rg)}</th>${ds.map((d) =>
+        sides.map(([, a]) => `<td>${b[rpN(a) + 4 * (d - 1) + r] * c.mul} ${esc(c.unit)}</td>`).join("")).join("")}</tr>`).join("");
       h.push(`<table class="rp-tbl rp-cool"><thead>${head}</thead><tbody>${body}</tbody></table>`);
     }
   }
@@ -397,23 +402,30 @@ $("#rp-export").addEventListener("click", async () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   } catch (e) { toast(errText(e), true); }
 });
+RP.open = new Set();                                      // families opened in the settings list
 async function rpAdminList() {
   if (!canManage()) return;
   await rpLoadLists(true);
   const fams = RP.families.filter((f) => f.kind === RP.kind);
-  $("#rp-fam-rows").innerHTML = fams.length ? fams.map((f) => `<tr>
-      <td class="name">${esc(f.name)}</td>
+  const modsOf = (fid) => RP.models.filter((m) => m.kind === RP.kind && m.family_id === fid);
+  const hidN = (m) => ((m.overrides || {}).hide || []).length;
+  $("#rp-fam-rows").innerHTML = fams.length ? fams.map((f) => {
+    const mods = modsOf(f.id), open = RP.open.has(f.id);
+    return `<tr class="rp-fam${open ? " open" : ""}" data-fam="${f.id}">
+      <td class="name"><span class="rp-caret">▸</span> ${esc(f.name)}</td>
+      <td class="c">${mods.length}</td>
       <td class="c">${f.version ? "v" + f.version : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
-      <td class="c">${f.models}</td><td class="c small">${esc(f.updated_by_name || "-")}</td>
-      <td class="act">${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>`).join("")
-    : `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} settings yet. Import a JSON file.</td></tr>`;
-  const mods = RP.models.filter((m) => m.kind === RP.kind);
-  $("#rp-mod-rows").innerHTML = mods.length ? mods.map((m) => `<tr>
-      <td class="c mono">${esc(m.key)}</td><td class="name">${esc(m.name)}</td><td class="c">${esc(m.family_name || "-")}</td>
-      <td class="c small">${m.overrides && Object.keys(m.overrides).length ? '<span class="pill violet" title="' + esc(JSON.stringify(m.overrides)) + '">yes</span>' : "-"}</td>
-      <td class="c small">${esc(m.user_name || "-")}</td>
-      <td class="act"><button class="btn sm" data-rpmed="${m.id}" type="button">Edit</button><button class="btn sm danger" data-rpmdel="${m.id}" type="button">Delete</button></td></tr>`).join("")
-    : `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} models yet.</td></tr>`;
+      <td class="c small">${esc(f.updated_by_name || "-")}</td>
+      <td class="act">${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>
+    <tr class="rp-sub" ${open ? "" : "hidden"}><td colspan="6"><table class="rp-mtbl">
+      <thead><tr><th>Model key</th><th>Name</th><th>Hidden on report</th><th>Updated by</th><th></th></tr></thead>
+      <tbody>${mods.map((m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td>
+        <td class="small">${hidN(m) ? hidN(m) + " item" + (hidN(m) > 1 ? "s" : "") : "-"}${(m.overrides || {}).series || (m.overrides || {}).volt ? ' <span class="pill violet" title="' + esc(JSON.stringify({ series: m.overrides.series, volt: m.overrides.volt })) + '">+ sensor / volt</span>' : ""}</td>
+        <td class="small">${esc(m.user_name || "-")}</td>
+        <td class="act"><button class="btn sm" data-rpmed="${m.id}" type="button">Edit</button><button class="btn sm danger" data-rpmdel="${m.id}" type="button">Delete</button></td></tr>`).join("")
+        || `<tr><td colspan="5" class="empty">No models in ${esc(f.name)} yet.</td></tr>`}
+      <tr><td colspan="5"><button class="btn sm" data-rpmadd="${f.id}" type="button">+ Add model to ${esc(f.name)}</button></td></tr></tbody></table></td></tr>`;
+  }).join("") : `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} settings yet. Import a JSON file.</td></tr>`;
 }
 
 /* add / edit a model: key read from the chip (ADC = stock no. 5 digits, PWRs = EEPROM drawing no.) -> family.
@@ -432,7 +444,7 @@ async function rpModelDialog(m = {}) {
       <input name="name" required maxlength="60" value="${esc(m.name || "")}" autocomplete="off"></label>
     <label class="form">Family <span class="hint">EEPROM map + how to decode and draw</span>
       <select name="fam">${fams.map((f) => `<option value="${f.id}"${f.id === m.family_id ? " selected" : ""}>${esc(f.name)}${f.version ? "" : " (not published)"}</option>`).join("")}</select></label>
-    <div class="form"><span>Show on the graphs <span class="hint">untick what this model does not have</span></span><div id="rp-show" class="rp-show">Loading…</div></div>
+    <div class="form"><span>Show on the report <span class="hint">untick what this model does not have</span></span><div id="rp-show" class="rp-show">Loading…</div></div>
     <p id="dlg-msg" class="msg"></p>`,
     { ok: m.id ? "Save" : "Add model", onOk: async (f) => {
       const hide = [...document.querySelectorAll("#rp-show input[data-k]")].filter((c) => !c.checked).map((c) => c.dataset.k);
@@ -451,13 +463,19 @@ async function rpModelDialog(m = {}) {
     try {
       const fam = await rpFamilyProfile(fid), P = fam.profile && fam.profile.graphs ? fam.profile : fam.draft || {};
       const hide = new Set(m.family_id === fid || !m.family_id ? (m.overrides || {}).hide || [] : []);
-      box.innerHTML = (P.graphs || []).map((g, gi) => {
+      const groups = (P.graphs || []).map((g, gi) => {     // [group id, title, [[key, label], ...]]
         const seen = new Set(), rows = [];
         for (const lv of g.levels || []) rows.push([rpLevelKey(gi, lv), lv.label]);
         for (const it of g.items) { const k = rpItemKey(gi, it); if (!seen.has(k)) { seen.add(k); rows.push([k, (P.series[it.s] || {}).name || it.s]); } }
-        return `<fieldset><legend>Graph ${gi + 1}: ${esc(g.title)} <button type="button" class="linkbtn" data-all="${gi}">all</button> · <button type="button" class="linkbtn" data-none="${gi}">none</button></legend>
-          ${rows.map(([k, t]) => `<label><input type="checkbox" data-k="${esc(k)}" data-g="${gi}"${hide.has(k) ? "" : " checked"}> ${esc(t)}</label>`).join("")}</fieldset>`;
-      }).join("") || '<span class="muted">This family has no graphs.</span>';
+        return [String(gi), `Graph ${gi + 1}: ${g.title}`, rows];
+      });
+      if (P.counters?.length) groups.push(["cnt", "Counter table", P.counters.map((c) => [rpCntKey(c), c.name])]);
+      if (P.errors?.names?.length) groups.push(["err", "Error table (Passed days & total frequency)", P.errors.names.map((nm) => [rpErrKey(nm), nm])]);
+      if (P.cooling) groups.push(["cool", "Cooling table (valve side)", [["F", P.cooling.f], ["R", P.cooling.r]].filter(([, a]) => a).map(([sd]) => ["cool:" + sd, sd + " valve"])]);
+      box.innerHTML = groups.map(([gid, title, rows]) => `<fieldset><legend>${esc(title)}
+          <button type="button" class="linkbtn" data-all="${gid}">all</button> · <button type="button" class="linkbtn" data-none="${gid}">none</button></legend>
+          ${rows.map(([k, t]) => `<label><input type="checkbox" data-k="${esc(k)}" data-g="${gid}"${hide.has(k) ? "" : " checked"}> ${esc(t)}</label>`).join("")}</fieldset>`).join("")
+        || '<span class="muted">This family has nothing to choose.</span>';
     } catch (e) { box.textContent = errText(e); }
   };
   $("#dlg-form").fam.addEventListener("change", fill);
@@ -473,9 +491,10 @@ async function rpModelDialog(m = {}) {
   return done;
 }
 $("#rp-mod-add").addEventListener("click", async () => { if (await rpModelDialog({ kind: RP.kind })) rpAdminList(); });
-$("#rp-mod-rows").addEventListener("click", async (ev) => {
-  const b = ev.target.closest("button");
+$("#rp-fam-rows").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button[data-rpmed], button[data-rpmdel], button[data-rpmadd]");
   if (!b) return;
+  if (b.dataset.rpmadd) { if (await rpModelDialog({ kind: RP.kind, family_id: Number(b.dataset.rpmadd) })) rpAdminList(); return; }
   const m = RP.models.find((x) => String(x.id) === (b.dataset.rpmed || b.dataset.rpmdel));
   if (!m) return;
   if (b.dataset.rpmed) { if (await rpModelDialog(m)) rpAdminList(); return; }
@@ -487,7 +506,15 @@ $("#rp-mod-rows").addEventListener("click", async (ev) => {
 });
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button[data-rppub]");
-  if (!b) return;
+  if (!b) {                                              // click on a family row = open / close its models
+    const tr = ev.target.closest("tr.rp-fam");
+    if (!tr || ev.target.closest("button")) return;
+    const id = Number(tr.dataset.fam);
+    RP.open.has(id) ? RP.open.delete(id) : RP.open.add(id);
+    tr.classList.toggle("open", RP.open.has(id));
+    tr.nextElementSibling.hidden = !RP.open.has(id);
+    return;
+  }
   try { const r = await api(`/api/rp/families/${b.dataset.rppub}/publish`, { method: "POST" }); toast("Published v" + r.version); rpAdminList(); }
   catch (e) { toast(errText(e), true); }
 });
