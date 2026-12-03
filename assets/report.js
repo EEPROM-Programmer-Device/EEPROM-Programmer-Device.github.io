@@ -190,7 +190,7 @@ function rpRender(P, b, info) {
   const n = Math.min(b[rpN(P.log.count)], P.log.points);
   const pg1 = [], pg2 = [], pg3 = [];
   const sw = (P.software || []).map((s) => [esc(s.name), rpStock(b, s.stock), rpVer(b, s.para), rpVer(b, s.core)]);
-  pg1.push(`<div class="rp-hdr"><div class="rp-prog">EEPROM Programmer Device · Release Version 1.1</div><div class="rp-date">${rpDate(info.file.created_at)}</div></div>
+  pg1.push(`<div class="rp-hdr"><div class="rp-prog">EEPROM Programmer Device · ${esc(APP_VER)}</div><div class="rp-date">${rpDate(info.file.created_at)}</div></div>
     <div class="rp-cardrow"><div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name.replace(/\s+/g, "_") : "Unknown")}</b></div></div>`);
   pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>SKU</th><td id="rp-sku-cell">${esc(info.sku)}</td></tr></tbody></table>`);
   pg1.push(`<table class="rp-tbl rp-sw"><thead><tr><th>Software</th><th>Stock number</th><th>Parameter version</th><th>Core version</th></tr></thead>

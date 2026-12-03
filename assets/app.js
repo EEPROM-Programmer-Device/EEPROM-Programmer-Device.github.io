@@ -2,6 +2,8 @@
 "use strict";
 
 const API = String((window.EPD_CONFIG && window.EPD_CONFIG.API_URL) || "").replace(/\/+$/, "");
+const APP_VER = "Release Version " + String((window.EPD_CONFIG && window.EPD_CONFIG.APP_VERSION) || "");   // one place: config.js
+document.querySelectorAll("[data-appver]").forEach((el) => { el.textContent = APP_VER; });
 const K_TOKEN = "epd_token", K_USER = "epd_user";     // own keys: never shared with other sites' storage
 const REFRESH_MS = 10000;
 const FILE_MAX = 32768;

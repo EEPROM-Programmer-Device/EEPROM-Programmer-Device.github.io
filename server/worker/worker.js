@@ -13,7 +13,7 @@
 // Web  (Authorization: Bearer <token>)          Device (Authorization: Device <id>:<secret>)
 //   POST /api/register {email,name,password}      POST /dev/pair/start {id, secret, fw} -> {code, expires}
 //   POST /api/login    {email,password}           GET  /dev/pair/check  -> {paired, name}
-//   GET  /api/me                                  GET  /dev/poll        -> {name, job|null}
+//   GET  /api/me                                  GET  /dev/poll?fw=    -> {name, job|null}  (fw updated when it differs)
 //   POST /api/password {old,new}                  GET  /dev/files/:id   -> bytes (only for its pending job)
 //   GET  /api/devices                             POST /dev/jobs/:id {result: accepted|rejected, note}
 //   POST /api/devices/pair {code}                 POST /dev/files?name=x.bin  (body = bytes)
@@ -627,10 +627,12 @@ async function devPairCheck(req, env) {
   const p = c && await env.DB.prepare("SELECT code FROM pair_codes WHERE device_id = ? AND expires >= ?").bind(c.id, now()).first();
   return json(req, { paired: false, waiting: !!p });
 }
-async function devPoll(req, env, d) {
+async function devPoll(req, env, d, url) {
   const t = now();
   if (t - d.last_seen >= SEEN_EVERY)
     await env.DB.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").bind(t, d.id).run();
+  const fw = String(url.searchParams.get("fw") || "").slice(0, 20);     // device flashed with new firmware: write only when it differs
+  if (fw && fw !== d.fw) await env.DB.prepare("UPDATE devices SET fw = ? WHERE id = ?").bind(fw, d.id).run();
   const j = await env.DB.prepare(
     `SELECT j.id, j.kind, j.file_id, f.name, f.size, f.preset FROM jobs j JOIN files f ON f.id = j.file_id
       WHERE j.device_id = ? AND j.status = 'pending' ORDER BY j.id LIMIT 1`).bind(d.id).first();
@@ -676,7 +678,7 @@ async function route(req, env) {
         if (p === "/dev/pair/check" && M === "GET") return devPairCheck(req, env);
         const d = await devAuth(req, env);
         if (!d) return fail(req, 401, "unpaired");
-        if (p === "/dev/poll" && M === "GET") return devPoll(req, env, d);
+        if (p === "/dev/poll" && M === "GET") return devPoll(req, env, d, url);
         if (p === "/dev/unpair" && M === "POST") return unpairDevice(req, env, d.id);
         if (p === "/dev/files" && M === "POST") return devUpload(req, env, d, url);
         if ((m = p.match(/^\/dev\/files\/(\d+)$/)) && M === "GET") return devFile(req, env, d, Number(m[1]));
