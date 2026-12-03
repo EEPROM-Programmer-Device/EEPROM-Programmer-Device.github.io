@@ -274,7 +274,7 @@ const devName = (id) => { const d = devices.find((x) => x.id === id); return d ?
 async function loadDevices() {
   const [dr, fr] = await Promise.all([api("/api/devices"), api("/api/files")]);
   devices = dr.devices; files = fr.files;
-  const count = (id) => files.filter((f) => f.device_id === id).length;
+  const count = (id) => files.filter((f) => f.device_id === id && !f.rp_kind).length;   // ADC / PWRs logs live in their tab
   // unpaired devices whose files are still here: shown so their files can still be opened
   const gone = [...new Set(files.filter((f) => f.device_id && !devices.some((d) => d.id === f.device_id)).map((f) => f.device_id))];
   const el = $("#dev-list");
@@ -367,7 +367,7 @@ async function loadDevice() {
       <button class="btn primary" data-dv="send" type="button">Send an uploaded file</button>
       <button class="btn" data-dv="rename" type="button">Rename</button>
       <button class="btn danger" data-dv="unpair" type="button">Unpair</button>` : "";
-  $("#dv-files").innerHTML = fileRows(files.filter((f) => f.device_id === devId), "device");
+  $("#dv-files").innerHTML = fileRows(files.filter((f) => f.device_id === devId && !f.rp_kind), "device");   // ADC page logs -> ADC tab only
   const dj = jobs.filter((j) => j.device_id === devId);
   $("#dv-jobs").innerHTML = dj.length ? dj.map((j) => {
     const [c, t] = JOB[j.status] || ["grey", j.status];
@@ -431,7 +431,7 @@ function fileRows(list, mode) {
         : f.source === "device" ? `<span class="pill cyan">from device</span>`
         : `<span class="pill violet">edited</span> <span class="small">${esc(f.user_name || "")}</span>`}</td>
       <td class="c small" data-l="Added">${esc(when(f.created_at))}</td>
-      <td class="act">${mode !== "computer" && f.size === 4096 ? `<a class="btn sm rp-btn" href="#report-${f.id}">Report</a>` : ""}
+      <td class="act">
         ${!canEdit() ? `<button class="btn sm" data-dl="${f.id}" type="button">Download</button>`
           : `<a class="btn sm" href="#edit-${f.id}">Edit</a><button class="btn sm" data-dl="${f.id}" type="button">Download</button><button class="btn sm" data-send="${f.id}" type="button">Send to device</button>${mode === "computer" ? ""
           : `<button class="btn sm" data-cp="${f.id}" type="button" title="Copy to Upload Cloud so it can be sent to any device">To Upload Cloud</button>`}<button class="btn sm danger" data-del="${f.id}" type="button">Delete</button>`}

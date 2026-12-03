@@ -18,7 +18,7 @@
 //   GET  /api/devices                             POST /dev/jobs/:id {result: accepted|rejected, note}
 //   POST /api/devices/pair {code}                 POST /dev/files?name=x.bin  (body = bytes)
 //   POST /api/devices/:id {name}                  POST /dev/unpair
-//                                                 (POST /dev/files also takes &preset=)
+//                                                 (POST /dev/files also takes &preset= and &kind=adc|pwrs)
 //   DELETE /api/devices/:id
 //   GET  /api/files   POST /api/files?name=x.bin&preset=16k%2016A (bytes)   GET/DELETE /api/files/:id
 //   GET  /api/jobs    POST /api/jobs {device_id,file_id,kind: file|master}  POST /api/jobs/:id/resend   DELETE /api/jobs/:id
@@ -67,7 +67,7 @@ const enc = new TextEncoder();
 function cors(req) {
   const o = req.headers.get("Origin");
   const h = {
-    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",   // PUT = save a report family draft / model (R1)
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
@@ -166,6 +166,10 @@ async function ensureSchema(env) {
     profile TEXT NOT NULL, user_id INTEGER, created_at INTEGER NOT NULL)`).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_models (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL,
     family_id INTEGER NOT NULL, overrides TEXT NOT NULL DEFAULT '{}', user_id INTEGER, updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(kind, key))`).run();
+  // version = major (+1 on Publish, minor back to 0) . minor (+1 when a model of the family is added / changed / removed, 3.9 -> 3.10)
+  await addColumn(env, "ALTER TABLE rp_families ADD COLUMN minor INTEGER NOT NULL DEFAULT 0");
+  await addColumn(env, "ALTER TABLE rp_families ADD COLUMN ver_by INTEGER");                  // who made the last version change (publish or model)
+  await addColumn(env, "ALTER TABLE rp_families ADD COLUMN ver_at INTEGER NOT NULL DEFAULT 0");
   schemaOk = true;
 }
 
@@ -175,7 +179,7 @@ function adcKey(b) {
   if (!b || b.length !== 4096) return "";
   const w = (a) => (b[a] << 8) | b[a + 1];
   const st = String(w(0xF59)).padStart(2, "0") + String(w(0xF57)).padStart(4, "0") + String(w(0xF55)).padStart(4, "0");
-  return /^\d{10}$/.test(st) ? st.slice(0, 5) : "";
+  return /^\d{10}$/.test(st) && !/^0+$/.test(st) ? st.slice(0, 5) : "";   // all zero = empty / not an ADC log
 }
 
 function bytesOf(v) {                       // D1 returns BLOB as Array<number> or ArrayBuffer
@@ -308,8 +312,11 @@ const rpKey = (kind, k) => (kind === "adc" ? String(k || "").replace(/\D/g, "").
 const rpKeyOk = (kind, k) => (kind === "adc" ? /^\d{5}$/.test(k) : /^[A-Z0-9]{4,20}$/.test(k));
 async function rpFamilies(req, env) {
   const r = await env.DB.prepare(`SELECT f.id, f.kind, f.name, f.version, (f.draft IS NOT NULL) AS has_draft, f.updated_at, u.name AS updated_by_name,
-      (SELECT COUNT(*) FROM rp_models m WHERE m.family_id = f.id) AS models
-     FROM rp_families f LEFT JOIN users u ON u.id = f.updated_by ORDER BY f.kind, f.name`).all();
+      (SELECT v.created_at FROM rp_family_versions v WHERE v.family_id = f.id ORDER BY v.version DESC LIMIT 1) AS published_at,
+      (SELECT pu.name FROM rp_family_versions v JOIN users pu ON pu.id = v.user_id WHERE v.family_id = f.id ORDER BY v.version DESC LIMIT 1) AS published_by,
+      (SELECT COUNT(*) FROM rp_models m WHERE m.family_id = f.id) AS models,
+      f.minor, f.ver_at, vu.name AS ver_by_name
+     FROM rp_families f LEFT JOIN users u ON u.id = f.updated_by LEFT JOIN users vu ON vu.id = f.ver_by ORDER BY f.kind, f.name`).all();
   return json(req, { families: r.results });
 }
 async function rpFamily(req, env, id) {
@@ -350,7 +357,7 @@ async function rpPublish(req, env, u, id) {              // draft -> profile, ve
   if (!f.draft) return fail(req, 409, "no_draft");
   const v = f.version + 1, t = now();
   await env.DB.batch([
-    env.DB.prepare("UPDATE rp_families SET profile = draft, draft = NULL, version = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(v, u.id, t, id),
+    env.DB.prepare("UPDATE rp_families SET profile = draft, draft = NULL, version = ?, minor = 0, ver_by = ?, ver_at = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(v, u.id, t, u.id, t, id),
     env.DB.prepare("INSERT INTO rp_family_versions (family_id, version, profile, user_id, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, v, f.draft, u.id, t),
   ]);
   return json(req, { ok: true, version: v });
@@ -390,23 +397,36 @@ async function rpModelSave(req, env, u, id) {            // id 0 = new
   const dup = await env.DB.prepare("SELECT id FROM rp_models WHERE kind = ? AND key = ? AND id <> ?").bind(kind, key, id).first();
   if (dup) return fail(req, 409, "key_taken");
   if (id) {
-    const r = await env.DB.prepare("UPDATE rp_models SET kind = ?, key = ?, name = ?, family_id = ?, overrides = ?, user_id = ?, updated_at = ? WHERE id = ?")
+    const old = await env.DB.prepare("SELECT key, name, family_id, overrides FROM rp_models WHERE id = ?").bind(id).first();
+    if (!old) return fail(req, 404, "not_found");
+    await env.DB.prepare("UPDATE rp_models SET kind = ?, key = ?, name = ?, family_id = ?, overrides = ?, user_id = ?, updated_at = ? WHERE id = ?")
       .bind(kind, key, name, fam, ov, u.id, now(), id).run();
-    return r.meta.changes ? json(req, { ok: true, id }) : fail(req, 404, "not_found");
+    if (old.key !== key || old.name !== name || old.family_id !== fam || old.overrides !== ov) await rpBump(env, u, [fam, old.family_id]);
+    return json(req, { ok: true, id });
   }
   const r = await env.DB.prepare("INSERT INTO rp_models (kind, key, name, family_id, overrides, user_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .bind(kind, key, name, fam, ov, u.id, now()).run();
+  await rpBump(env, u, [fam]);
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
-async function rpModelDelete(req, env, id) {
+async function rpModelDelete(req, env, u, id) {
+  const m = await env.DB.prepare("SELECT family_id FROM rp_models WHERE id = ?").bind(id).first();
   await env.DB.prepare("DELETE FROM rp_models WHERE id = ?").bind(id).run();
+  if (m) await rpBump(env, u, [m.family_id]);
   return json(req, { ok: true });
+}
+/* a model of these families changed -> minor + 1 (once per family; families never published stay draft) */
+async function rpBump(env, u, ids) {
+  const t = now();
+  for (const id of new Set(ids.filter(Boolean)))
+    await env.DB.prepare("UPDATE rp_families SET minor = minor + 1, ver_by = ?, ver_at = ? WHERE id = ? AND version > 0").bind(u.id, t, id).run();
 }
 /* bundle {families: [{kind, name, profile}], models: [{kind, key, name, family}]} (family = family name)
    import: a family with the same kind + name gets the profile as its draft (Publish to use), a new one is created as draft; models are upserted by kind + key */
 /* R1 report files of one kind, each with its zone:
    device file -> role of the user who paired the device (design / rqa / service / admin), uploaded in the tab -> "upload"
-   ADC files from devices are found by the key read from the chip (a model of that key exists); uploads carry the kind */
+   only files that carry the kind: uploaded in the tab, or sent from the device's ADC page (&kind=adc)
+   files from the device's Write/Read page stay on the device page only (user 2026-12-02) */
 const ZONE_OF = { super: "admin", admin: "admin", design: "design", rqa: "rqa", service: "service" };
 async function rpFiles(req, env, u, url) {
   const kind = url.searchParams.get("kind");
@@ -416,7 +436,7 @@ async function rpFiles(req, env, u, url) {
             m.name AS model_name
        FROM files f LEFT JOIN devices d ON d.id = f.device_id LEFT JOIN users pu ON pu.id = d.paired_by LEFT JOIN users u ON u.id = f.user_id
        LEFT JOIN rp_models m ON m.kind = ? AND m.key = f.rp_key
-      WHERE f.rp_kind = ? OR (f.rp_kind = '' AND f.device_id IS NOT NULL AND m.id IS NOT NULL)
+      WHERE f.rp_kind = ?
       ORDER BY f.created_at DESC LIMIT 500`).bind(kind, kind).all();
   let rows = r.results.map((f) => ({ ...f, zone: f.rp_kind && !f.device_id ? "upload" : ZONE_OF[f.pair_role] || "other" }));
   if (u.role === "service") rows = rows.filter((f) => f.zone === "service");
@@ -446,15 +466,19 @@ async function rpImport(req, env, u, url) {
     if (ex) { await env.DB.prepare("UPDATE rp_families SET draft = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(prof, u.id, now(), ex.id).run(); out.families_draft++; }
     else { await env.DB.prepare("INSERT INTO rp_families (kind, name, profile, draft, version, updated_by, updated_at) VALUES (?, ?, '{}', ?, 0, ?, ?)").bind(kind, name, prof, u.id, now()).run(); out.families_new++; }
   }
+  const bump = [];                                          // families whose models changed -> minor + 1 once each
   for (const m of mods) {
     const kind = String(m.kind || ""), key = rpKey(kind, m.key), name = String(m.name || "").trim().slice(0, 60), ov = rpJson(m.overrides || {});
     const f = await env.DB.prepare("SELECT id FROM rp_families WHERE kind = ? AND name = ?").bind(kind, String(m.family || "")).first();
     if (!RP_KINDS.includes(kind) || !rpKeyOk(kind, key) || !name || !ov || !f) { out.skipped.push("model " + key); continue; }
+    const old = await env.DB.prepare("SELECT name, family_id, overrides FROM rp_models WHERE kind = ? AND key = ?").bind(kind, key).first();
+    if (!old || old.name !== name || old.family_id !== f.id || old.overrides !== ov) bump.push(f.id, old && old.family_id);
     await env.DB.prepare(`INSERT INTO rp_models (kind, key, name, family_id, overrides, user_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(kind, key) DO UPDATE SET name = excluded.name, family_id = excluded.family_id, overrides = excluded.overrides, user_id = excluded.user_id, updated_at = excluded.updated_at`)
       .bind(kind, key, name, f.id, ov, u.id, now()).run();
     out.models++;
   }
+  await rpBump(env, u, bump);
   return json(req, { ok: true, ...out, other_kind: other });
 }
 
@@ -629,8 +653,10 @@ async function devUpload(req, env, d, url) {
   const name = cleanName(url.searchParams.get("name"));
   const preset = presetFor(url.searchParams.get("preset"), name, data.length);
   const c = sumOf(data, preset);
-  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, created_at, rp_key) VALUES (?, ?, ?, ?, ?, ?, 'device', ?, ?, ?)")
-    .bind(name, data.length, data, preset, c.sum, c.ok, d.id, now(), adcKey(data)).run();
+  const k = url.searchParams.get("kind");
+  const kind = k === "adc" || k === "pwrs" ? k : "";                 // ADC page on the device = always in the ADC tab
+  const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, created_at, rp_key, rp_kind) VALUES (?, ?, ?, ?, ?, ?, 'device', ?, ?, ?, ?)")
+    .bind(name, data.length, data, preset, c.sum, c.ok, d.id, now(), adcKey(data), kind).run();
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
 
@@ -693,7 +719,7 @@ async function route(req, env) {
         if (p === "/api/rp/models" && M === "POST") return rpModelSave(req, env, u, 0);
         if ((m = p.match(/^\/api\/rp\/models\/(\d+)$/))) {
           if (M === "PUT") return rpModelSave(req, env, u, Number(m[1]));
-          if (M === "DELETE") return rpModelDelete(req, env, Number(m[1]));
+          if (M === "DELETE") return rpModelDelete(req, env, u, Number(m[1]));
         }
         return fail(req, 404, "no_route");
       }

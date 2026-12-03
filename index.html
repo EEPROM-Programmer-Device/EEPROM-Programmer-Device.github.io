@@ -20,7 +20,7 @@
     <img class="mark lg" src="assets/favicon.svg" alt="" width="56" height="56">
     <span class="eyebrow">AHTH · ESP32-S3</span>
     <h1>EEPROM Programmer Device</h1>
-    <span class="ver">Release Version 1.1</span>
+    <span class="ver">Release Version 1.2</span>
     <p class="muted">Pair programmers, send .bin files to them and collect the ones they read.</p>
   </div>
   <section class="panel auth-card">
@@ -183,14 +183,15 @@
       <div class="rpt-zones" id="rpt-zones" role="tablist"></div>
       <div class="panel table-wrap">
         <table class="tbl">
-          <thead><tr><th class="hc">Name</th><th class="c">Model</th><th class="c">Zone</th><th class="c">From</th><th class="c">Added</th><th class="act"></th></tr></thead>
+          <thead><tr><th class="hc">Name</th><th class="c">Model</th><th class="c">Published<br>settings</th><th class="c">Zone</th><th class="c">From</th><th class="c">Added</th><th class="act"></th></tr></thead>
           <tbody id="rpt-rows"></tbody>
         </table>
       </div>
       <div id="rpt-admin" hidden>
         <h3 class="sub" id="rpt-admin-title">Settings</h3>
         <p class="muted small-note">Family = EEPROM map + how to decode and draw. Model = number read from the chip (ADC: stock no. 5 digits) → family.
-          Import a JSON file, then Publish the family. Only ADMIN / Extra ADMIN see this part.</p>
+          Import a JSON file, then Publish the family. Only ADMIN / Extra ADMIN see this part.
+          <a href="help.html" target="_blank" rel="noopener">Settings guide (what each field means) ↗</a></p>
         <div class="panel rp-adminbar">
           <label class="btn"><input id="rp-import" type="file" accept=".json,application/json" hidden>Import JSON</label>
           <button class="btn" id="rp-export" type="button">Export JSON</button>
@@ -202,7 +203,7 @@
         </div>
         <div class="panel table-wrap">
           <table class="tbl rp-famtbl">
-            <thead><tr><th class="hc">Family</th><th class="c">Models</th><th class="c">Published</th><th class="c">Draft</th><th class="c">Updated by</th><th class="act"></th></tr></thead>
+            <thead><tr><th class="hc">Family</th><th class="c">Models</th><th class="c">Version</th><th class="c">Draft</th><th class="c">Updated by</th><th class="act"></th></tr></thead>
             <tbody id="rp-fam-rows"></tbody>
           </table>
         </div>

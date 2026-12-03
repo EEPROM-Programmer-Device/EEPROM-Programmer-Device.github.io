@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Report Settings Guide</title>
+<meta name="description" content="How ADC / PWRs report settings (families, models, JSON) work on EEPROM Programmer Device.">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<meta name="theme-color" content="#05070b">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/app.css">
+<style>
+  .doc { max-width: 980px; margin: 0 auto; padding-block: 28px 64px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .doc h1 { font: 700 30px var(--f-disp); color: var(--head); margin: 8px 0 6px; text-wrap: balance; }
+  .doc h2 { margin: 34px 0 10px; scroll-margin-top: 16px; }
+  .doc h3 { margin: 22px 0 8px; color: var(--head); }
+  .doc p, .doc li { line-height: 1.75; max-width: 75ch; }
+  .doc ul, .doc ol { padding-left: 22px; }
+  .doc code { font-family: var(--f-mono); font-size: .86em; background: rgba(148,178,214,.10); border-radius: 5px; padding: 1px 5px; color: var(--head); }
+  .doc pre { background: #0a0f17; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; overflow-x: auto; font: 12.5px/1.6 var(--f-mono); color: #cfe3ff; }
+  .doc pre code { background: none; padding: 0; }
+  .doc .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
+  .doc .toc a { font-size: 13px; color: var(--muted); text-decoration: none; border: 1px solid var(--line); border-radius: 99px; padding: 4px 12px; }
+  .doc .toc a:hover { color: var(--head); border-color: var(--line-2); }
+  .doc table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 8px 0 12px; }
+  .doc th, .doc td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  .doc th { font: 500 11.5px var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .doc td:first-child { white-space: nowrap; }
+  .tblwrap { overflow-x: auto; }
+  .note { border-left: 3px solid #38d6ff; background: rgba(56,214,255,.06); padding: 10px 14px; border-radius: 0 10px 10px 0; margin: 12px 0; }
+  .warn { border-left-color: #f5b041; background: rgba(245,176,65,.07); }
+  .back { font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="bgfx" aria-hidden="true"></div>
+<main class="doc">
+  <a class="back" href="./#adc">← EEPROM Programmer Device</a>
+  <h1>คู่มือการตั้งค่ารายงาน ADC / PWRs</h1>
+  <p class="muted">สำหรับ ADMIN / Extra ADMIN ที่เพิ่มรุ่น แก้รุ่น หรือเตรียมไฟล์ JSON (แท็บ ADC หรือ PWRs → ส่วน settings)</p>
+  <nav class="toc" aria-label="Contents">
+    <a href="#idea">หลักการ</a><a href="#steps">ขั้นตอน</a><a href="#model">เพิ่ม / แก้รุ่น</a><a href="#hide">ช่อง Show on the report</a>
+    <a href="#bundle">ไฟล์ JSON</a><a href="#family">ตระกูล (profile)</a><a href="#series">series</a><a href="#graphs">graphs</a>
+    <a href="#tables">ตาราง</a><a href="#overrides">overrides ของรุ่น</a><a href="#check">เช็คก่อน Publish</a>
+  </nav>
+
+  <h2 id="idea">1. หลักการ: ตระกูล (Family) กับ รุ่น (Model)</h2>
+  <div class="tblwrap"><table>
+    <tr><th></th><th>ตระกูล (Family)</th><th>รุ่น (Model)</th></tr>
+    <tr><td>คืออะไร</td><td>แผนที่ EEPROM + วิธีแปลงค่า + หน้าตากราฟ / ตาราง ของบอร์ดกลุ่มหนึ่ง</td><td>เลขที่อ่านจากชิป → ใช้ตระกูลไหน + ซ่อนอะไร</td></tr>
+    <tr><td>ต่างกันเมื่อ</td><td>address เดียวกันแต่<b>ความหมายต่างกัน</b>, แปลงค่าคนละสูตร, มีกราฟ / ตารางที่อีกกลุ่มไม่มี</td><td>รุ่นเล็ก<b>ไม่มี</b>บางอย่าง (เช่น ไม่มี Vacuum, ไม่มี Ice maker)</td></tr>
+    <tr><td>แก้ที่ไหน</td><td>ไฟล์ JSON → Import → Publish</td><td>หน้าเว็บ: + Add model / Edit (ไม่ต้องใช้ JSON)</td></tr>
+    <tr><td>ตัวอย่าง</td><td>BONA, ALP78, HOSHI, FUJI</td><td>BONA H10 / H20 / H30 / H50</td></tr>
+  </table></div>
+  <p>หลักง่ายๆ: <b>ตระกูล = ชุดที่ครบที่สุด</b> (เช่น แบบรุ่นใหญ่สุด) แล้ว<b>แต่ละรุ่นเอาติ๊กออก</b>ในสิ่งที่ไม่มี</p>
+
+  <h3>ระบุรุ่นจากชิปอย่างไร</h3>
+  <ul>
+    <li><b>ADC</b>: อ่าน Main software stock no. (10 หลัก) จากชิป แล้วใช้ <b>5 หลักแรก</b> เป็น Model key เช่น stock <code>12345 67890</code> → key <code>12345</code></li>
+    <li><b>PWRs</b>: ใช้ EEPROM drawing no. ที่อยู่ก่อน checksum เช่น <code>HH0001234A</code> (ยังไม่เปิดใช้)</li>
+    <li>หน้ารายงานบอกค่าที่อ่านได้ที่บรรทัด <i>Read from the chip: stock no. … → model key …</i> ถ้าไม่รู้จักรุ่น ADMIN จะเห็นปุ่ม <b>+ Add this model</b></li>
+  </ul>
+
+  <h2 id="steps">2. ขั้นตอนที่ใช้บ่อย</h2>
+  <ol>
+    <li><b>รุ่นใหม่ในตระกูลที่มีอยู่แล้ว</b> (บ่อยที่สุด): + Add model → ใส่ key, ชื่อ, เลือกตระกูล → เอาติ๊กออกในสิ่งที่รุ่นนี้ไม่มี → Save</li>
+    <li><b>ตระกูลใหม่</b>: เตรียมไฟล์ JSON (คัดลอกตระกูลที่ใกล้ที่สุดด้วย Export JSON แล้วแก้) → Import JSON → เปิดรายงานไฟล์จริงตรวจ → <b>Publish</b></li>
+    <li><b>แก้ตระกูลเดิม</b>: Export JSON → แก้ → Import (ตระกูลชื่อเดิมจะได้<b>ร่าง</b> ยังไม่มีผลกับรายงาน) → ตรวจ → Publish</li>
+  </ol>
+  <div class="note">Import JSON ในแท็บ ADC รับเฉพาะข้อมูลชนิด <code>adc</code> ข้อมูลชนิดอื่นในไฟล์จะถูกข้ามและบอกจำนวน (แท็บ PWRs ก็เช่นกัน)</div>
+  <div class="note warn">ไฟล์ JSON มีแผนที่ EEPROM ของบริษัท <b>ห้ามใส่ไว้ใน repo เว็บ</b> (เป็นสาธารณะ) เก็บไว้ในเครื่องหรือโฟลเดอร์ที่ ignore แล้วเท่านั้น</div>
+
+  <h2 id="model">3. หน้าต่าง Add / Edit model</h2>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>ความหมาย</th></tr>
+    <tr><td>Model key</td><td>ADC: ตัวเลข 5 หลัก (ซ้ำกับรุ่นอื่นไม่ได้) / PWRs: drawing no. ตัวอักษร + ตัวเลข 4–20 ตัว</td></tr>
+    <tr><td>Name</td><td>ชื่อที่ขึ้นเป็น <b>Card Type</b> บนรายงาน (ช่องว่างจะกลายเป็น _ เช่น <code>BONA H50</code> → <code>BONA_H50</code>)</td></tr>
+    <tr><td>Family</td><td>ตระกูลที่ใช้ถอดข้อมูล (ตระกูลที่ยังไม่ Publish มีป้าย <i>not published</i>)</td></tr>
+    <tr><td>Show on the report</td><td>ติ๊ก = แสดง / ไม่ติ๊ก = รุ่นนี้ไม่มี (ดูหัวข้อถัดไป)</td></tr>
+  </table></div>
+  <p>Delete รุ่นแล้ว ไฟล์ไม่หาย แค่รายงานของ key นั้นกลับเป็น <i>Unknown model</i></p>
+
+  <h2 id="hide">4. ช่อง "Show on the report"</h2>
+  <div class="tblwrap"><table>
+    <tr><th>กลุ่ม</th><th>ไม่ติ๊กแล้วเป็นอย่างไร</th></tr>
+    <tr><td>Graph 1 / 2 / 3</td><td>เส้น / สัญลักษณ์ / เส้นระดับนั้นไม่ถูกวาด และไม่ขึ้นในกล่อง legend</td></tr>
+    <tr><td>Counter table</td><td>แถวตัวนับนั้นหายไปจากตารางหน้า 1</td></tr>
+    <tr><td>Error table</td><td>แถว error นั้นหายไป (แถวอื่นยังอ่าน address ของตัวเองถูกต้อง)</td></tr>
+    <tr><td>Cooling table</td><td>F valve / R valve: ไม่ติ๊ก R = ตาราง Cooling เหลือคอลัมน์ F อย่างเดียว</td></tr>
+  </table></div>
+  <p>ลิงก์ <b>all / none</b> ข้างหัวกลุ่ม = ติ๊ก / เอาติ๊กออกทั้งกลุ่ม · เปลี่ยน Family ในหน้าต่าง รายการจะโหลดใหม่ตามตระกูลนั้น</p>
+
+  <h2 id="bundle">5. โครงไฟล์ JSON (สำหรับ Import / Export)</h2>
+<pre><code>{
+  "format": "epd-report-profiles", "version": 1,
+  "families": [ { "kind": "adc", "name": "MYFAMILY", "profile": { ...ดูหัวข้อ 6... } } ],
+  "models":   [ { "kind": "adc", "key": "12345", "name": "MYFAMILY H10", "family": "MYFAMILY",
+                  "overrides": { "hide": ["g0:human", "cnt:Valve operation times"] } } ]
+}</code></pre>
+  <ul>
+    <li><code>kind</code>: <code>adc</code> หรือ <code>pwrs</code> · <code>name</code> ของตระกูลห้ามซ้ำในชนิดเดียวกัน</li>
+    <li>Import ตระกูลชื่อเดิม = อัปเดตเป็น<b>ร่าง</b> (กด Publish ทีหลัง) / รุ่น key เดิม = แทนที่ข้อมูลรุ่นนั้น</li>
+    <li><code>family</code> ในรุ่น = ชื่อตระกูล (ต้องมีอยู่แล้ว หรืออยู่ในไฟล์เดียวกัน)</li>
+  </ul>
+
+  <h2 id="family">6. ตระกูล: ช่องใน <code>profile</code></h2>
+  <p>ตัวเลข address เขียนเป็นข้อความเลขฐาน 16 เช่น <code>"0x100"</code> · ค่า 2 ไบต์อ่านแบบ <b>ไบต์บนก่อน</b> (big-endian)</p>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>ความหมาย</th><th>ตัวอย่าง</th></tr>
+    <tr><td>size</td><td>ขนาดไฟล์ที่ใช้ได้ (ไบต์)</td><td><code>4096</code></td></tr>
+    <tr><td>log.points</td><td>จำนวนจุดของ log แต่ละช่อง (ก้อนละกี่ไบต์)</td><td><code>252</code></td></tr>
+    <tr><td>log.count</td><td>address ที่เก็บ "บันทึกไปแล้วกี่จุด" จุดที่เกินจากนี้ถือว่ายังไม่มีข้อมูล</td><td><code>"0x0F00"</code></td></tr>
+    <tr><td>log.days / perDay</td><td>จำนวนวันบนแกน X / จุดต่อวัน (ทุก 2 ชม. = 12)</td><td><code>21</code> / <code>12</code></td></tr>
+    <tr><td>log.newestFirst</td><td>true = จุดที่ 0 คือใหม่สุด วาดชิดขวา</td><td><code>true</code></td></tr>
+    <tr><td>log.label</td><td>ข้อความใต้แกน X</td><td><code>"Recording data per 2 hour for 21 days"</code></td></tr>
+    <tr><td>vsupply</td><td>แรงดันอ้างอิง ADC ของเซนเซอร์ (V)</td><td><code>5</code></td></tr>
+    <tr><td>sensors</td><td>ค่า thermistor ต่อเซนเซอร์: <code>[T0 °C, B, R0 kΩ, R pair kΩ]</code></td><td><code>"F": [-20, 3770, 18.9, 21]</code></td></tr>
+    <tr><td>volt</td><td>แปลงแรงดันไฟเข้า: <code>vs</code> แรงดันอ้างอิง, <code>ratio</code> อัตราแบ่งแรงดัน, <code>peak</code> 1.414 (peak → RMS)</td><td><code>{"vs": 5, "ratio": 0.00566, "peak": 1.414}</code></td></tr>
+    <tr><td>tables</td><td>ตารางแปลงค่า 256 ช่อง (index = ค่าไบต์, null = ใช้ไม่ได้)</td><td><code>"humid": [null, …]</code></td></tr>
+    <tr><td>series</td><td>ข้อมูลแต่ละช่อง อ่านจากไหน แปลงอย่างไร (หัวข้อ 7)</td><td></td></tr>
+    <tr><td>graphs</td><td>กราฟ 1, 2, 3 … (หัวข้อ 8) กราฟแรกอยู่หน้า 1 ที่เหลือหน้า 2</td><td></td></tr>
+    <tr><td>software, history, counters, errors, cooling</td><td>ตารางในรายงาน (หัวข้อ 9)</td><td></td></tr>
+  </table></div>
+  <p>สูตรอุณหภูมิ: V = vsupply × ไบต์ / 255, R = V × Rpair / (vsupply − V), T = 1 / ( ln(R / R0) / B + 1 / (273.15 + T0) ) − 273.15</p>
+
+  <h2 id="series">7. <code>series</code>: ข้อมูลแต่ละช่อง</h2>
+<pre><code>"series": {
+  "freezer": { "addr": "0x100", "conv": "therm",  "sensor": "F", "name": "Freezer temp" },
+  "f_door":  { "addr": "0x100", "conv": "bit",    "bit": 0,      "name": "F door open" },
+  "door_t":  { "addr": "0x200", "conv": "nibble", "hi": true, "mul": 10, "name": "Door open time (min)" },
+  "humid":   { "addr": "0x300", "conv": "table",  "table": "humid", "name": "Humidity (%)" },
+  "vmax":    { "addr": "0x400", "conv": "volt",   "name": "Max Voltage" }
+}</code></pre>
+  <p>ชื่อด้านซ้าย (เช่น <code>freezer</code>) คือ <b>id</b> ใช้อ้างใน graphs และในการซ่อน (<code>g0:freezer</code>) · <code>addr</code> = ไบต์แรกของ log ช่องนั้น (จุดที่ i อยู่ที่ addr + i) · <code>name</code> = ข้อความใน legend</p>
+  <div class="tblwrap"><table>
+    <tr><th>conv</th><th>แปลงอย่างไร</th><th>ช่องเพิ่ม</th></tr>
+    <tr><td>therm</td><td>อุณหภูมิ °C จากสูตรข้างบน (ไบต์ 00 หรือแปลงไม่ได้ = เส้นพุ่งออกนอกกราฟแบบ Excel)</td><td><code>sensor</code></td></tr>
+    <tr><td>bit</td><td>0 / 1 ของบิตนั้น (ใช้กับสัญลักษณ์และ step)</td><td><code>bit</code> 0–7</td></tr>
+    <tr><td>nibble</td><td>ครึ่งไบต์ บน (<code>hi: true</code>) หรือล่าง × <code>mul</code></td><td><code>hi</code>, <code>mul</code></td></tr>
+    <tr><td>table</td><td>ค่าจาก <code>tables[ชื่อ][ไบต์]</code></td><td><code>table</code></td></tr>
+    <tr><td>volt</td><td>แรงดัน AC จากช่อง <code>volt</code></td><td></td></tr>
+  </table></div>
+
+  <h2 id="graphs">8. <code>graphs</code>: กราฟและรายการในกราฟ</h2>
+<pre><code>{ "title": "Temperature", "y": [-50, 50], "yStep": 10,
+  "levels": [ { "y": 0, "label": "100% Humidity", "color": "#F907E8", "dash": true } ],
+  "items": [
+    { "s": "freezer", "type": "line", "color": "#0066CC" },
+    { "s": "f_door",  "type": "mark", "y": 18, "sym": "x", "color": "#ED7D31" },
+    { "s": "h24",     "type": "step", "y0": 45, "y1": 46, "color": "#FF0000" }
+  ] }</code></pre>
+  <div class="tblwrap"><table>
+    <tr><th>type</th><th>วาดอย่างไร</th><th>ช่องเพิ่ม</th></tr>
+    <tr><td>line</td><td>เส้นตามค่า (คูณ <code>scale</code> บวก <code>offset</code> ได้)</td><td><code>scale</code>, <code>offset</code>, <code>width</code>, <code>beyond</code></td></tr>
+    <tr><td>mark</td><td>สัญลักษณ์ที่ความสูง <code>y</code> คงที่ เมื่อบิตเป็น 1</td><td><code>y</code>, <code>sym</code></td></tr>
+    <tr><td>markv</td><td>สัญลักษณ์ที่ <code>base</code> + ค่า (เช่น เวลาเปิดประตู)</td><td><code>base</code>, <code>sym</code></td></tr>
+    <tr><td>point</td><td>สัญลักษณ์ที่ตำแหน่งค่าจริง</td><td><code>sym</code>, <code>beyond</code></td></tr>
+    <tr><td>step</td><td>เส้นฐาน <code>y0</code> ยกเป็น <code>y1</code> เมื่อบิตเป็น 1 (24 hr, Reset)</td><td><code>y0</code>, <code>y1</code></td></tr>
+    <tr><td>levelmap</td><td>ค่า nibble → ระดับเส้น (ค่าตั้งอุณหภูมิ) + เส้นประพร้อมป้ายทุกระดับ</td><td><code>map</code> {"1": -28, …}, <code>labels</code> {"1": "1°C R set", …}</td></tr>
+    <tr><td>vacline</td><td>เส้นที่ <code>y0</code> / <code>y1</code> เฉพาะเมื่อ series <code>on</code> เป็น 1</td><td><code>on</code>, <code>y0</code>, <code>y1</code></td></tr>
+  </table></div>
+  <ul>
+    <li><code>sym</code>: <code>x</code>, <code>plus</code>, <code>circle</code>, <code>square</code>, <code>triangle</code>, <code>diamond</code>, <code>dash</code>, <code>star</code></li>
+    <li><code>beyond</code>: ค่าที่ใช้กับจุดที่ยังไม่มีข้อมูล (ไม่ใส่ = นอกกราฟ, ใส่ <code>0</code> = วาดที่ 0 แบบ Excel)</li>
+    <li>ชื่อแต่ละรายการบนขวาของกราฟ = <code>name</code> ของ series หรือ <code>label</code> ของ level</li>
+  </ul>
+
+  <h2 id="tables">9. ตารางในรายงาน</h2>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>ความหมาย</th></tr>
+    <tr><td>software</td><td>แถว Main / Compressor: <code>stock</code> {addr, pad} = 3 word เขียนกลับลำดับ, <code>pad</code> = จำนวนหลักของ [word0, word1, word2], <code>para</code> / <code>core</code> = address ของ version, revision (แสดง V..R..)</td></tr>
+    <tr><td>history</td><td>Failure 4 ครั้ง: <code>code</code> = address รหัส error, <code>days</code> = address วันที่ผ่านมา, <code>names</code> = รหัส (hex) → ชื่อ</td></tr>
+    <tr><td>counters</td><td>ตัวนับ 2 ไบต์: <code>name</code>, <code>addr</code>, <code>mul</code> (คูณ), <code>unit</code></td></tr>
+    <tr><td>errors</td><td>ตาราง Passed days &amp; total frequency: <code>first</code> / <code>last</code> / <code>count</code> = address เริ่ม (แถวละ 2 ไบต์), <code>names</code> = ชื่อเรียงตามลำดับในชิป</td></tr>
+    <tr><td>cooling</td><td>เวลาทำความเย็นรายวัน: <code>f</code> / <code>r</code> = address วันที่ 1 ของแต่ละ valve (วันละ 4 ไบต์ = 4 ช่วงรอบ), <code>ranges</code> ชื่อช่วงรอบ, <code>mul</code>, <code>unit</code>, <code>days</code></td></tr>
+  </table></div>
+
+  <h2 id="overrides">10. <code>overrides</code> ของรุ่น</h2>
+  <p>สิ่งที่รุ่นต่างจากตระกูล (ส่วนใหญ่สร้างจากหน้าต่าง Edit model ไม่ต้องเขียนเอง)</p>
+  <div class="tblwrap"><table>
+    <tr><th>key ใน <code>hide</code></th><th>ซ่อนอะไร</th></tr>
+    <tr><td><code>g0:freezer</code></td><td>รายการ <code>freezer</code> ในกราฟที่ 1 (g0 = กราฟ 1, g1 = กราฟ 2, g2 = กราฟ 3)</td></tr>
+    <tr><td><code>g0:lv:100% Humidity</code></td><td>เส้นระดับที่มี label นั้นในกราฟ 1</td></tr>
+    <tr><td><code>cnt:Valve operation times</code></td><td>แถวตัวนับชื่อนั้น</td></tr>
+    <tr><td><code>err:Flap Fan Error</code></td><td>แถว error ชื่อนั้น</td></tr>
+    <tr><td><code>cool:R</code></td><td>คอลัมน์ R valve ในตาราง Cooling</td></tr>
+  </table></div>
+<pre><code>"overrides": {
+  "hide":   ["g0:human", "g1:vac_mode", "cnt:Gear motor on time", "cool:R"],
+  "series": { "ambient": { "sensor": "TC2" } },        // รุ่นนี้ใช้เซนเซอร์ ambient คนละตัว
+  "volt":   { "vs": 3.3, "ratio": 0.006666667 }        // บอร์ด 3.3 V
+}</code></pre>
+  <p><code>series</code> / <code>volt</code> / ช่องอื่น จะ<b>รวมทับ</b>ค่าของตระกูลทีละช่อง (ส่วนที่ไม่ได้เขียนใช้ของตระกูล) · Edit model เก็บ <code>series</code> / <code>volt</code> เดิมไว้ให้ (ในรายการรุ่นจะมีป้าย <i>+ sensor / volt</i>)</p>
+
+  <h2 id="check">11. เช็คก่อน Publish</h2>
+  <ol>
+    <li>มีไฟล์ .bin จริงของรุ่นนั้น + รายงานจากโปรแกรมเดิม (Excel) ไว้เทียบ</li>
+    <li>Import แล้วตระกูลขึ้นป้าย <i>draft</i> · เปิดรายงานไฟล์นั้น: <b>ตระกูลใหม่</b> (ยังไม่เคย Publish) รายงานใช้ร่างพร้อมข้อความเตือน /
+      <b>ตระกูลเดิม</b> รายงานยังใช้ฉบับที่ Publish ไว้จนกว่าจะกด Publish ร่างใหม่</li>
+    <li>เทียบ: Card Type, stock no. / version, ตัวนับ, ตาราง error, Cooling, เส้นในกราฟ (ระดับ / ช่วงเวลา / จุดที่พุ่งออกนอกกราฟ)</li>
+    <li>ตรงแล้วกด <b>Publish</b> · ทุก Publish เก็บประวัติไว้ (ย้อนเวอร์ชันได้)</li>
+  </ol>
+  <div class="note">ถ้า JSON ผิดรูปแบบ (เช่น ลืม comma) Import จะขึ้น "Not a JSON file." · ใน JSON จริงห้ามมีคอมเมนต์ <code>//</code> (ในคู่มือนี้ใส่ไว้อธิบายเท่านั้น)</div>
+</main>
+</body>
+</html>

@@ -34,6 +34,7 @@ const RP_ADC_STOCK = { addr: 0xF55, pad: [4, 4, 2] };                           
 function rpDetect(b) {
   if (b.length === 4096) {
     const stock = rpStock(b, RP_ADC_STOCK);
+    if (/^0+$/.test(stock)) return null;                 // all zero = empty chip / not an ADC log
     return { kind: "adc", key: stock.slice(0, 5), stock };
   }
   return null;
@@ -414,7 +415,7 @@ async function rpAdminList() {
     return `<tr class="rp-fam${open ? " open" : ""}" data-fam="${f.id}">
       <td class="name"><span class="rp-caret">▸</span> ${esc(f.name)}</td>
       <td class="c">${mods.length}</td>
-      <td class="c">${f.version ? "v" + f.version : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
+      <td class="c">${f.version ? rpFamVer(f) : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
       <td class="c small">${esc(f.updated_by_name || "-")}</td>
       <td class="act">${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>
     <tr class="rp-sub" ${open ? "" : "hidden"}><td colspan="6"><table class="rp-mtbl">
@@ -444,7 +445,8 @@ async function rpModelDialog(m = {}) {
       <input name="name" required maxlength="60" value="${esc(m.name || "")}" autocomplete="off"></label>
     <label class="form">Family <span class="hint">EEPROM map + how to decode and draw</span>
       <select name="fam">${fams.map((f) => `<option value="${f.id}"${f.id === m.family_id ? " selected" : ""}>${esc(f.name)}${f.version ? "" : " (not published)"}</option>`).join("")}</select></label>
-    <div class="form"><span>Show on the report <span class="hint">untick what this model does not have</span></span><div id="rp-show" class="rp-show">Loading…</div></div>
+    <div class="form"><span>Show on the report <span class="hint">untick what this model does not have ·
+      <a href="help.html#model" target="_blank" rel="noopener">guide ↗</a></span></span><div id="rp-show" class="rp-show">Loading…</div></div>
     <p id="dlg-msg" class="msg"></p>`,
     { ok: m.id ? "Save" : "Add model", onOk: async (f) => {
       const hide = [...document.querySelectorAll("#rp-show input[data-k]")].filter((c) => !c.checked).map((c) => c.dataset.k);
@@ -515,12 +517,25 @@ $("#rp-fam-rows").addEventListener("click", async (ev) => {
     tr.nextElementSibling.hidden = !RP.open.has(id);
     return;
   }
-  try { const r = await api(`/api/rp/families/${b.dataset.rppub}/publish`, { method: "POST" }); toast("Published v" + r.version); rpAdminList(); }
+  try { const r = await api(`/api/rp/families/${b.dataset.rppub}/publish`, { method: "POST" }); toast("Published v" + r.version + ".0"); rpAdminList(); }
   catch (e) { toast(errText(e), true); }
 });
 
 /* ---------- tabs #adc / #pwrs: report files by zone + upload + settings (ADMIN) ---------- */
 const RP_ZONES = [["design", "Design"], ["rqa", "RQA"], ["admin", "ADMIN"], ["service", "Service"], ["upload", "Upload"], ["other", "Unpaired"]];
+/* "Published settings" column: family + version the report of this file uses now, so everyone sees when the settings change
+   (the report always uses the latest published version of the family) */
+const rpFamVer = (fam) => `v${fam.version}.${fam.minor || 0}`;   // major = Publish, minor = model changes (3.9 -> 3.10)
+function rpPubCell(f) {
+  const m = RP.models && RP.models.find((x) => x.kind === RP.kind && x.key === f.rp_key);
+  const fam = m && RP.families && RP.families.find((x) => x.id === m.family_id);
+  if (!fam) return '<span class="small muted">-</span>';
+  if (!fam.version) return `<span class="pill amber" title="Not published yet: the report shows the draft">${esc(fam.name)} draft</span>`;
+  // last version change: Publish (major) or a model of the family added / changed / removed (minor)
+  const at = fam.ver_at || fam.published_at || fam.updated_at, by = fam.ver_by_name || fam.published_by || fam.updated_by_name;
+  return `<span class="pill cyan" title="Changed ${esc(when(at))}${by ? " by " + esc(by) : ""}">${esc(fam.name)} ${rpFamVer(fam)}</span>
+    <div class="small muted">${esc(when(at))}</div>`;
+}
 const rpZoneName = (z) => (RP_ZONES.find((x) => x[0] === z) || [z, z])[1];
 async function loadRpt() {
   const k = RP.kind, name = RP_KIND_NAME[k];
@@ -541,13 +556,14 @@ async function loadRpt() {
   $("#rpt-rows").innerHTML = rows.length ? rows.map((f) => `<tr>
       <td class="name">${esc(f.name)}</td>
       <td class="c">${f.model_name ? esc(f.model_name) : f.rp_key ? `<span class="small muted">unknown ${esc(f.rp_key)}</span>` : '<span class="small muted">-</span>'}</td>
+      <td class="c">${rpPubCell(f)}</td>
       <td class="c small">${esc(rpZoneName(f.zone))}</td>
       <td class="c small">${f.device_id ? esc(f.device_name || devLabel(f.device_id)) : esc(f.user_name || "-")}</td>
       <td class="c small">${esc(when(f.created_at))}</td>
       <td class="act"><a class="btn sm primary" href="#report-${f.id}">Report</a>${canEdit()
         ? `<button class="btn sm" data-rdl="${f.id}" type="button">Download .bin</button><button class="btn sm danger" data-rdel="${f.id}" type="button">Delete</button>` : ""}</td>
     </tr>`).join("")
-    : `<tr><td colspan="6" class="empty">No ${name} data in this zone yet.</td></tr>`;
+    : `<tr><td colspan="7" class="empty">No ${name} data in this zone yet.</td></tr>`;
   if (canManage()) rpAdminList().catch(() => {});
 }
 $("#rpt-zones").addEventListener("click", (ev) => {
