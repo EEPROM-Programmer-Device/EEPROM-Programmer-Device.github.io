@@ -100,6 +100,53 @@ const errText = (e) => ERR[e.code] || (e.code ? "Error: " + e.code : String(e));
 
 // ---------- small UI helpers ----------
 function msg(el, text, kind = "") { el.textContent = text; el.className = "msg" + (kind ? " " + kind : ""); }
+
+/* upload box (Upload Cloud + ADC / PWRs tabs): pick or drop one or more .bin files.
+   Drop = uploads at once / Choose = press Upload. Files go one by one; empty or > 32 KB files are skipped.
+   path(file) = API path for that file, done(results) after the last one (results = [{file, r}] of uploaded files). */
+function uploadBox(form, input, label, text, m, path, done) {
+  input.multiple = true;
+  const bad = (f) => f.size === 0 || f.size > FILE_MAX;
+  let busy = false;
+  const show = () => {
+    const fs = [...input.files], n = fs.reduce((a, f) => a + f.size, 0);
+    label.textContent = !fs.length ? text : fs.length === 1 ? `${fs[0].name} · ${size(fs[0].size)}` : `${fs.length} files · ${size(n)}`;
+    const skip = fs.filter(bad);
+    msg(m, skip.length ? (fs.length === 1 ? ERR.bad_size : `${skip.length} file(s) will be skipped (empty or over 32 KB).`) : "", "err");
+  };
+  async function run(list) {
+    const fs = [...list];
+    if (busy) return;
+    if (!fs.length) return msg(m, "Choose a file first.", "err");
+    const go = fs.filter((f) => !bad(f)), skip = fs.filter(bad), failed = [], ok = [];
+    if (!go.length) return msg(m, fs.length === 1 ? ERR.bad_size : "No file to upload (empty or over 32 KB).", "err");
+    busy = true; form.classList.add("busy");
+    for (let i = 0; i < go.length; i++) {
+      msg(m, go.length > 1 ? `Uploading ${i + 1} / ${go.length}…` : "Uploading…");
+      try { ok.push({ file: go[i], r: await api(path(go[i]), { method: "POST", raw: await go[i].arrayBuffer() }) }); }
+      catch (e) { failed.push(`${go[i].name} (${errText(e)})`); }
+    }
+    busy = false; form.classList.remove("busy");
+    form.reset(); label.textContent = text;
+    const parts = [];
+    if (skip.length) parts.push(`skipped ${skip.length}: ${skip.map((f) => f.name).join(", ")} (empty or over 32 KB)`);
+    if (failed.length) parts.push(`failed ${failed.length}: ${failed.join(", ")}`);
+    msg(m, (ok.length === 1 && !parts.length ? "Uploaded as " + ok[0].r.name : `Uploaded ${ok.length}`) + (parts.length ? " · " + parts.join(" · ") : ""),
+      parts.length ? "err" : "ok");
+    if (ok.length) done(ok, parts.length > 0);
+  }
+  input.addEventListener("change", show);
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); run(input.files); });
+  // drag and drop anywhere on the box
+  let depth = 0;
+  form.addEventListener("dragenter", (ev) => { ev.preventDefault(); depth++; form.classList.add("over"); });
+  form.addEventListener("dragover", (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; });
+  form.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; form.classList.remove("over"); } });
+  form.addEventListener("drop", (ev) => { ev.preventDefault(); depth = 0; form.classList.remove("over"); run(ev.dataTransfer.files); });
+}
+// a file dropped next to a box must not make the browser open it (leaving the app)
+window.addEventListener("dragover", (ev) => ev.preventDefault());
+window.addEventListener("drop", (ev) => ev.preventDefault());
 let toastT = 0;
 function toast(text, err = false) {
   const t = $("#toast");
@@ -447,24 +494,8 @@ async function loadFiles() {
   $("#file-rows").innerHTML = fileRows(files.filter((f) => !f.device_id && !f.rp_kind), "computer");   // R1: ADC / PWRs uploads live in their tab
 }
 
-$("#up-file").addEventListener("change", (ev) => {
-  const f = ev.target.files[0];
-  $("#up-label").textContent = f ? `${f.name} · ${size(f.size)}` : "Choose a .bin file";
-  msg($("#up-msg"), f && (f.size === 0 || f.size > FILE_MAX) ? ERR.bad_size : "", "err");
-});
-$("#f-upload").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const f = $("#up-file").files[0], m = $("#up-msg");
-  if (!f) return msg(m, "Choose a file first.", "err");
-  if (f.size === 0 || f.size > FILE_MAX) return msg(m, ERR.bad_size, "err");
-  msg(m, "Uploading…");
-  try {
-    const r = await api("/api/files?name=" + encodeURIComponent(f.name), { method: "POST", raw: await f.arrayBuffer() });
-    ev.target.reset(); $("#up-label").textContent = "Choose a .bin file";
-    msg(m, "Uploaded as " + r.name, "ok");
-    refresh();
-  } catch (e) { msg(m, errText(e), "err"); }
-});
+uploadBox($("#f-upload"), $("#up-file"), $("#up-label"), "Choose or drop .bin files", $("#up-msg"),
+  (f) => "/api/files?name=" + encodeURIComponent(f.name), () => refresh());
 
 /* device page: copy a device file to Upload Cloud (device_id empty) so any device can get it.
    The copy is a new file: the device's own file stays on its page. Done in the browser:

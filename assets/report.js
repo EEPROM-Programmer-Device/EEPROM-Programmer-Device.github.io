@@ -141,13 +141,13 @@ function rpGraph(P, g, b, n, gi = 0) {
           lab.push([y, it.labels?.[k] || k, c]);
         }
       } else if (it.type === "vacline") lab.push([it.y0, name, c]);
-      leg.push(`<span class="rp-lg"><svg width="22" height="10"><line x1="1" x2="21" y1="5" y2="5" stroke="${c}" stroke-width="2"/></svg>${esc(name)}</span>`);
+      leg.push(`<span class="rp-lg"><svg class="rp-ic" viewBox="0 0 26 12"><line x1="1" x2="25" y1="6" y2="6" stroke="${c}" stroke-width="2.4"/></svg>${esc(name)}</span>`);
     } else if (it.type === "step") {
       let d = "";
       for (let i = 0; i < pts; i++) d += (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(val(i) ? it.y1 : it.y0).toFixed(1);
       out.push(`<path d="${d}" fill="none" stroke="${c}" stroke-width="1.6"/>`);
       lab.push([it.y0, name, c]);
-      leg.push(`<span class="rp-lg"><svg width="22" height="10"><line x1="1" x2="21" y1="5" y2="5" stroke="${c}" stroke-width="2"/></svg>${esc(name)}</span>`);
+      leg.push(`<span class="rp-lg"><svg class="rp-ic" viewBox="0 0 26 12"><line x1="1" x2="25" y1="6" y2="6" stroke="${c}" stroke-width="2.4"/></svg>${esc(name)}</span>`);
     } else {                                              // symbols: mark (fixed row), markv (base + value), point (at value)
       for (let i = 0; i < pts; i++) {
         if (i >= n && it.beyond == null) break;
@@ -159,7 +159,7 @@ function rpGraph(P, g, b, n, gi = 0) {
         if (inside(y)) out.push(rpSym(it.sym, X(i), Y(y), c));
       }
       if (it.type !== "point") lab.push([it.y ?? it.base, name, c]);
-      leg.push(`<span class="rp-lg"><svg width="12" height="12">${rpSym(it.sym, 6, 6, c)}</svg>${esc(name)}</span>`);
+      leg.push(`<span class="rp-lg"><svg class="rp-ic sym" viewBox="-7 -1 26 14">${rpSym(it.sym, 6, 6, c)}</svg>${esc(name)}</span>`);
     }
   }
   // labels at the right edge, nudged so they do not overlap
@@ -167,9 +167,9 @@ function rpGraph(P, g, b, n, gi = 0) {
   let last = -1e9;
   for (const [y, t, c] of lab) {
     let py = Y(Math.min(y1, Math.max(y0, y))) + 3.5;
-    if (py < last + 10) py = last + 10;
+    if (py < last + 12) py = last + 12;
     last = py;
-    out.push(`<text x="${L + pw + 6}" y="${py}" font-size="9.5" font-family="Tahoma, Arial, sans-serif" fill="${c}">${esc(t)}</text>`);
+    out.push(`<text x="${L + pw + 6}" y="${py}" font-size="11" font-family="Tahoma, Arial, sans-serif" fill="${c}">${esc(t)}</text>`);
   }
   return `<div class="rp-graph"><div class="rp-legend">${leg.join("")}</div>
     <svg viewBox="0 0 ${W} ${H}" class="rp-svg" role="img" aria-label="${esc(g.title)}">${out.join("")}</svg></div>`;
@@ -273,7 +273,17 @@ async function reportDraw() {
   msg(msgEl, fam.profile && Object.keys(fam.profile).length ? "" : `Family ${fam.name} is not published: showing its draft.`, fam.profile && Object.keys(fam.profile).length ? "" : "warn");
   RP.model = m;
   box.innerHTML = rpRender(P, b, { file: RP.file, model: m, sku: $("#rp-sku").value });
+  rpFit();
 }
+/* the graph SVG shrinks with the page (viewBox RPG.W wide): scale the HTML legend by the same factor,
+   so legend text and the labels beside the graph stay the same size (--rp-k = drawn width / RPG.W) */
+function rpFit() {
+  for (const g of document.querySelectorAll(".rp-graph")) {
+    const svg = g.querySelector(".rp-svg");
+    if (svg && svg.clientWidth) g.style.setProperty("--rp-k", (svg.clientWidth / RPG.W).toFixed(4));
+  }
+}
+window.addEventListener("resize", rpFit);
 $("#rp-model").addEventListener("change", () => reportDraw().catch((e) => toast(errText(e), true)));
 function rpFillModels() {
   $("#rp-model").innerHTML = `<option value="">Model: auto</option>` + RP.models.filter((m) => m.kind === RP.kind)
@@ -592,25 +602,14 @@ $("#rpt-rows").addEventListener("click", async (ev) => {
     }
   } catch (e) { toast(errText(e), true); }
 });
-$("#rpt-file").addEventListener("change", (ev) => {
-  const f = ev.target.files[0];
-  $("#rpt-label").textContent = f ? `${f.name} · ${size(f.size)}` : "Choose a .bin file to make a report";
-  msg($("#rpt-msg"), f && (f.size === 0 || f.size > FILE_MAX) ? ERR.bad_size : "", "err");
-});
-$("#rpt-up").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const f = $("#rpt-file").files[0], m = $("#rpt-msg");
-  if (!f) return msg(m, "Choose a file first.", "err");
-  if (f.size === 0 || f.size > FILE_MAX) return msg(m, ERR.bad_size, "err");
-  msg(m, "Uploading…");
-  try {
-    const r = await api(`/api/files?name=${encodeURIComponent(f.name)}&kind=${RP.kind}`, { method: "POST", raw: await f.arrayBuffer() });
-    ev.target.reset(); $("#rpt-label").textContent = "Choose a .bin file to make a report";
-    msg(m, "");
+// one file = open its report at once (as before) / several = stay on the list, zone Upload
+uploadBox($("#rpt-up"), $("#rpt-file"), $("#rpt-label"), "Choose or drop .bin files to make reports", $("#rpt-msg"),
+  (f) => `/api/files?name=${encodeURIComponent(f.name)}&kind=${RP.kind}`,
+  (ok, issues) => {
     RP.zone = "upload";
-    location.hash = "#report-" + r.id;
-  } catch (e) { msg(m, errText(e), "err"); }
-});
+    if (ok.length === 1 && !issues) { msg($("#rpt-msg"), ""); location.hash = "#report-" + ok[0].r.id; }
+    else loadRpt();
+  });
 
 // ---------- start (this file loads last: the tabs above must exist before the first route) ----------
 if (token && me) showApp(); else showAuth();

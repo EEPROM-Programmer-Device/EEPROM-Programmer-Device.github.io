@@ -94,8 +94,8 @@
       </div>
       <form id="f-upload" class="panel upload">
         <label class="drop">
-          <input id="up-file" type="file" accept=".bin,application/octet-stream">
-          <span id="up-label">Choose a .bin file</span>
+          <input id="up-file" type="file" accept=".bin,application/octet-stream" multiple>
+          <span id="up-label">Choose or drop .bin files</span>
         </label>
         <button class="btn primary" type="submit">Upload</button>
         <p id="up-msg" class="msg" role="status"></p>
@@ -174,8 +174,8 @@
       </div>
       <form id="rpt-up" class="panel upload">
         <label class="drop">
-          <input id="rpt-file" type="file" accept=".bin,application/octet-stream">
-          <span id="rpt-label">Choose a .bin file to make a report</span>
+          <input id="rpt-file" type="file" accept=".bin,application/octet-stream" multiple>
+          <span id="rpt-label">Choose or drop .bin files to make reports</span>
         </label>
         <button class="btn primary" type="submit">Upload</button>
         <p id="rpt-msg" class="msg" role="status"></p>

@@ -132,6 +132,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .drop:hover { border-color: var(--cyan); color: var(--fg); }
 .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .upload .msg { flex-basis: 100%; }
+.upload.over .drop { border-color: var(--cyan); border-style: solid; color: var(--fg); background: rgba(56, 214, 255, .08); }   /* files dragged over the box */
+.upload.busy { opacity: .7; pointer-events: none; }
 
 /* tables */
 .table-wrap { overflow-x: auto; }
@@ -259,28 +261,30 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-prog { font-size: 9px; color: #000; }
 .rp-date { font-size: 9px; text-align: right; }
 .rp-card { display: inline-flex; border: 1.5px solid #000; font: 700 14px Tahoma, Verdana, sans-serif; }
-.rp-card span { background: #4b1d5e; color: #fff; padding: 3px 16px; }
+.rp-card span { background: #782170; color: #fff; padding: 3px 16px; }
 .rp-card b { padding: 3px 10px; min-width: 80px; text-align: center; }
 .rp-tbl { border-collapse: collapse; margin: 0 0 14px; font-size: 9px; }
 .rp-tbl th, .rp-tbl td { border: 1px solid #000; padding: 2px 6px; text-align: center; font-weight: 400; height: 13px; }
-.rp-tbl thead th { background: #9dc3e6; }
+.rp-tbl thead th { background: #caedfb; }
 .rp-tbl tbody th { background: #ffff00; }
-.rp-sku th { background: #9dc3e6 !important; width: 110px; }
-.rp-sku td { width: 170px; text-align: left; }
+.rp-sku th { background: #caedfb !important; width: 110px; }
+.rp-sku td { min-width: 170px; text-align: left; white-space: nowrap; }   /* long SKU: the cell grows, no wrap */
 .rp-sw th, .rp-sw td { width: 92px; }
 .rp-hist td:nth-child(3) { width: 210px; }
 .rp-hist th, .rp-hist td { min-width: 54px; }
-.rp-cnt th { background: #9dc3e6 !important; text-align: left; width: 150px; }
+.rp-cnt th { background: #caedfb !important; text-align: left; width: 150px; }
 .rp-cnt td { text-align: right; width: 150px; }
 .rp-err thead th { background: #ffff00; font-weight: 700; }
-.rp-err tbody th { background: #9dc3e6; text-align: left; width: 300px; }
+.rp-err tbody th { background: #c0e6f5; text-align: left; width: 300px; }
 .rp-err td { width: 90px; }
 .rp-cool thead th { background: #ffff00; font-weight: 700; }
-.rp-cool tbody th { background: #9dc3e6; width: 110px; }
+.rp-cool tbody th { background: #c0e6f5; width: 110px; }
 .rp-cool td { width: 52px; }
 .rp-graph { border: 1px solid #000; padding: 14px 10px 6px; margin: 0 0 14px; }
-.rp-legend { display: grid; grid-template-columns: repeat(7, auto); justify-content: center; gap: 6px 22px; border: 1px solid #000; padding: 8px 14px; margin: 0 auto 10px; width: fit-content; font-size: 8.5px; }
+.rp-legend { display: grid; grid-template-columns: repeat(7, auto); justify-content: space-between; gap: 7px 12px; border: 1px solid #000; padding: 9px 14px; margin: 0 0 10px; font-size: calc(11px * var(--rp-k, 1)); }   /* same size as the labels beside the graph, full graph width */
 .rp-lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.rp-lg .rp-ic { width: 2.6em; height: 1.2em; flex: none; }   /* icons follow the legend font (scaled with the graph) */
+.rp-lg .rp-ic.sym { height: 1.4em; }
 .rp-svg { width: 100%; height: auto; display: block; }
 
 .rp-modhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
