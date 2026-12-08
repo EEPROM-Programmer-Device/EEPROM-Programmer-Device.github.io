@@ -1026,6 +1026,7 @@ async function route0(req, env) {
     let m;
     {
       if (p === "" || p === "/") return json(req, { service: "eeprom-programmer-device", ok: true });
+      if (p === "/api/usage" && M === "GET") return usageState(req, env);   // before ensureSchema: must work when D1 is over its daily limit
       await ensureSchema(env);
 
       // device side
@@ -1044,7 +1045,6 @@ async function route0(req, env) {
 
       // web side
       if (p === "/api/sync" && M === "GET") return syncState(req, env);
-      if (p === "/api/usage" && M === "GET") return usageState(req, env);
       if (p === "/api/register" && M === "POST") return register(req, env);
       if (p === "/api/login" && M === "POST") return login(req, env);
       const u = await webUser(req, env);

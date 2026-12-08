@@ -347,8 +347,10 @@ async function loadUsage() {
   if (!token || document.hidden) return;
   usageAt = Date.now();
   let u;
-  try { u = await api("/api/usage"); } catch { return; }
-  if (!u.ok) { el.hidden = u.reason === "not_set"; if (!el.hidden) { el.innerHTML = '<span class="rs">usage: not available</span>'; el.title = u.error || ""; } return; }
+  try { u = await api("/api/usage"); }
+  catch (e) { el.hidden = false; el.innerHTML = '<span class="rs">usage: not available</span>'; el.title = String(e.message || e.code || e); return; }
+  if (!u.ok) { el.hidden = false; el.innerHTML = `<span class="rs">usage: ${u.reason === "not_set" ? "not set up" : "not available"}</span>`;
+    el.title = u.reason === "not_set" ? "Worker secrets CF_API_TOKEN / CF_ACCOUNT_ID are missing (server/worker/SETUP.md)" : u.error || ""; return; }
   const n = (v) => Number(v).toLocaleString("en-US");
   const bar = (k, name, what) => {
     const pc = Math.min(100, (u[k] / u.max[k]) * 100), cls = pc >= 90 ? " bad" : pc >= 70 ? " warn" : "";
