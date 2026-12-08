@@ -116,7 +116,10 @@
   <div class="tblwrap"><table>
     <tr><th>ช่อง</th><th>ความหมาย</th><th>ตัวอย่าง</th></tr>
     <tr><td>size</td><td>ขนาดไฟล์ที่ใช้ได้ (ไบต์)</td><td><code>4096</code></td></tr>
-    <tr><td>ident</td><td>PWRs เท่านั้น: ตำแหน่ง checksum (2 ไบต์) / drawing no. (3 ไบต์) / group (1 ไบต์) ใช้ระบุรุ่น</td><td><code>{"sum": "0x100", "dwg": "0x0FC", "grp": "0x0FF"}</code></td></tr>
+    <tr><td>ident</td><td>PWRs เท่านั้น: ตำแหน่ง checksum (2 ไบต์) / drawing no. (3 ไบต์) / group (1 ไบต์) ใช้ระบุรุ่น
+      + ตาราง Software (ไม่บังคับ): <code>ver</code> = ไบต์ version ใน traceability (4 บิตบน = Main, 4 บิตล่าง = Compressor, 1–9 แล้ว 10 = A …),
+      <code>main</code> / <code>comp</code> = ชื่อที่ขึ้นหน้าเลข · ไม่ใส่ <code>ver</code> = ไม่มีตาราง · ช่อง Master ของ Main / Compressor ยังเป็น "-" (ยังไม่มีไฟล์ master บนเว็บ) ·
+      Read ที่ต่างจาก Master = สีส้ม</td><td><code>{"sum": "0x100", "dwg": "0x0FC", "grp": "0x0FF", "ver": "0x107", "main": "AB", "comp": "CD"}</code></td></tr>
     <tr><td>variants</td><td>ตัวย่อยของตระกูล (ดูหัวข้อ overrides)</td><td><code>{"RX-00AB1_1": {…}}</code></td></tr>
     <tr><td>log.points</td><td>จำนวนจุดของ log แต่ละช่อง (ก้อนละกี่ไบต์)</td><td><code>252</code></td></tr>
     <tr><td>log.count</td><td>address ที่เก็บ "บันทึกไปแล้วกี่จุด" จุดที่เกินจากนี้ถือว่ายังไม่มีข้อมูล</td><td><code>"0x0F00"</code></td></tr>

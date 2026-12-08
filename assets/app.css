@@ -272,6 +272,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-sku th { background: #caedfb !important; width: 110px; }
 .rp-sku td { min-width: 170px; text-align: left; white-space: nowrap; }   /* long SKU: the cell grows, no wrap */
 .rp-sw th, .rp-sw td { width: 92px; }
+.rp-pwsw td { min-width: 110px; }
+.rp-tbl td.rp-old { background: #ffd8a8; }   /* read differs from master */
 .rp-hist td:nth-child(3) { width: 210px; }
 .rp-hist th, .rp-hist td { min-width: 54px; }
 .rp-cnt th { background: #caedfb !important; text-align: left; width: 150px; }

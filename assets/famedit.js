@@ -114,6 +114,11 @@ function feDraw() {
       ${feField("Checksum at", feIn(["ident", "sum"], "hex", { ph: "0x3FE" }), "2 bytes")}
       ${feField("Drawing no. at", feIn(["ident", "dwg"], "hex", { ph: "0x3FA" }), "3 bytes")}
       ${feField("Group at", feIn(["ident", "grp"], "hex", { ph: "0x3FD" }), "1 byte")}
+    </div>
+    <h4 class="fe-h">Software version <span class="hint">traceability byte: upper 4 bits = main, lower 4 bits = compressor (1-9, 10 = A ...); empty address = no Software table</span></h4><div class="fe-grid">
+      ${feField("Version at", feIn(["ident", "ver"], "hex", { ph: "0x405" }), "1 byte")}
+      ${feField("Main name", feIn(["ident", "main"], "text", { ph: "HNB" }), "e.g. HNB -> HNB1")}
+      ${feField("Compressor name", feIn(["ident", "comp"], "text", { ph: "KQ" }), "e.g. KQ -> KQ1")}
     </div>` : ""}
     <h4 class="fe-h">Log (graphs)</h4><div class="fe-grid">
       ${feField("Points", feIn(["log", "points"], "num", { ph: "252" }), "per series")}
@@ -271,7 +276,7 @@ function feCheck(P) {
   }
   if (FE.fam.kind === "pwrs") {
     const id = P.ident || {};
-    addr("general", "Checksum", id.sum, 2); addr("general", "Drawing no.", id.dwg, 3); addr("general", "Group", id.grp);
+    addr("general", "Checksum", id.sum, 2); addr("general", "Drawing no.", id.dwg, 3); addr("general", "Group", id.grp); addr("general", "Software version", id.ver, 1, false);
   }
   if (!/\S/.test(FE.name || "")) err("general", "Family name is empty");
   const sens = P.sensors || {};

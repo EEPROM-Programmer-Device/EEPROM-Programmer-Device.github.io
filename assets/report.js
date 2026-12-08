@@ -234,6 +234,7 @@ function rpRender(P, b, info) {
   pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>SKU</th><td id="rp-sku-cell">${esc(info.sku)}</td></tr></tbody></table>`);
   if (P.ident && info.model) pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>Part No</th><td class="mono">${esc(info.model.key)}</td></tr>
     <tr><th>Model</th><td>${esc(info.model.name)}</td></tr></tbody></table>`);
+  if (P.ident && P.ident.ver != null && P.ident.ver !== "") pg1.push(rpPwSoft(P, b, info));
   if (sw.length) pg1.push(`<table class="rp-tbl rp-sw"><thead><tr><th>Software</th><th>Stock number</th><th>Parameter version</th><th>Core version</th></tr></thead>
     <tbody>${sw.map((r) => `<tr><th>${r[0]}</th><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("")}</tbody></table>`);
   if (P.history) {
@@ -347,6 +348,19 @@ async function reportDraw() {
   RP.model = m;
   box.innerHTML = rpRender(P, b, { file: RP.file, model: m, sku: $("#rp-sku").value });
   rpFit();
+}
+/* PWRs software: Main / Compressor version from the traceability byte (upper 4 bits main, lower 4 bits comp),
+   EEPROM = drawing no. + group. Master = the model's master (no master .bin on the web yet: main / comp "-") */
+const rpPwVer = (name, v) => (!v ? "-" : (name || "") + (v < 10 ? String(v) : String.fromCharCode(55 + v)));   // 10 = A ...
+function rpPwSoft(P, b, info) {
+  const id = P.ident, v = b[rpN(id.ver)] ?? 0, d = rpN(id.dwg), g = rpN(id.grp);
+  const n = (b[d] << 16) | (b[d + 1] << 8) | b[d + 2];
+  const chip = n && n <= 9999999 ? "HH" + String(n).padStart(7, "0") + (RP_PW_LET[b[g] - 1] || "") : "-";
+  const mk = info.model && info.model.key ? info.model.key : "-";
+  const rows = [["Main", "-", rpPwVer(id.main, v >> 4)], ["Compressor", "-", rpPwVer(id.comp, v & 15)], ["EEPROM", mk, chip]];
+  const td = (x, m) => `<td class="mono${m !== "-" && x !== "-" && x !== m ? " rp-old" : ""}">${esc(x)}</td>`;
+  return `<table class="rp-tbl rp-sw rp-pwsw"><thead><tr><th>Software</th><th>Master</th><th>Read</th></tr></thead>
+    <tbody>${rows.map(([k, m, r]) => `<tr><th>${k}</th><td class="mono">${esc(m)}</td>${td(r, m)}</tr>`).join("")}</tbody></table>`;
 }
 /* PWRs before its family can decode: what was found on the chip */
 function rpIdentCard(P, fam, m, det) {
