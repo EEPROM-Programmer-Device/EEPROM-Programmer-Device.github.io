@@ -39,7 +39,7 @@ const ALLOWED_ORIGINS = [
 ];
 const SESSION_S  = 7 * 24 * 3600;   // login lasts 7 days
 const PAIR_TTL_S = 600;             // pairing code valid 10 min
-const ONLINE_S   = 40;              // device polls every 10 s; seen within 40 s = online
+const ONLINE_S   = 150;             // device polls every 10 s (60 s on its saver screen); seen within 150 s = online (same in app.js)
 const SEEN_EVERY = 30;              // write last_seen at most every 30 s (saves D1 writes)
 const FILE_MAX   = 32768;           // largest EEPROM = 256 kbit = 32 KB
 const PBKDF2_IT  = 100000;          // Workers allow up to 100000
@@ -178,6 +178,23 @@ async function ensureSchema(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_reviews (request_id INTEGER NOT NULL, user_id INTEGER NOT NULL, decision TEXT NOT NULL DEFAULT 'pending',
     comment TEXT NOT NULL DEFAULT '', at INTEGER, PRIMARY KEY (request_id, user_id))`).run();
   await addColumn(env, "ALTER TABLE rp_family_versions ADD COLUMN request_id INTEGER");       // which request published it (NULL = before R3)
+  // (2026-12-08) D1 free tier = 5 M rows read / day and every row a query scans counts: indexes so lookups read only what they need
+  for (const sql of [
+    "CREATE INDEX IF NOT EXISTS rp_models_fam ON rp_models(family_id)",
+    "CREATE INDEX IF NOT EXISTS rp_fv_fam ON rp_family_versions(family_id, version)",
+    "CREATE INDEX IF NOT EXISTS rp_req_fam ON rp_requests(family_id, status)",
+    "CREATE INDEX IF NOT EXISTS rp_req_kind ON rp_requests(kind, status)",
+    "CREATE INDEX IF NOT EXISTS rp_rev_user ON rp_reviews(user_id, decision)",
+    "CREATE INDEX IF NOT EXISTS files_rp ON files(rp_kind, created_at)",
+    "CREATE INDEX IF NOT EXISTS files_rpkey ON files(rp_key)",
+    "CREATE INDEX IF NOT EXISTS files_sum ON files(sum)",
+    "CREATE INDEX IF NOT EXISTS files_dev ON files(device_id)",
+    "CREATE INDEX IF NOT EXISTS jobs_file ON jobs(file_id)",
+  ]) await env.DB.prepare(sql).run();
+  // rp_meta gen = +1 on every change of families / models / requests: a PWRs file whose model is unknown is worked out again
+  // only when gen moved on (files.rp_gen = gen it was last checked at), and the web reloads the model lists only then
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS rp_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL DEFAULT 0)").run();
+  await addColumn(env, "ALTER TABLE files ADD COLUMN rp_gen INTEGER");
   schemaOk = true;
 }
 
@@ -227,7 +244,7 @@ function pwrsRead(b, layouts) {                  // -> [{num: "HH0014550", key: 
 async function pwrsKey(env, b, layouts) {        // model key if a model has this number, else the key read from the chip, "" = none
   const c = pwrsRead(b, layouts || await pwrsLayouts(env));
   for (const x of c) {
-    const m = await env.DB.prepare("SELECT key FROM rp_models WHERE kind = 'pwrs' AND substr(key, 1, 9) = ?").bind(x.num).first();
+    const m = await env.DB.prepare("SELECT key FROM rp_models WHERE kind = 'pwrs' AND key >= ? AND key < ? LIMIT 1").bind(x.num, x.num + "~").first();   // range = index, substr() scans all
     if (m) return m.key;
   }
   return c.length && c.fits === 1 ? c[0].key : "";     // no model + more than one layout fits = can't tell which number is real
@@ -651,30 +668,34 @@ async function rpBump(env, u, ids) {
    only files that carry the kind: uploaded in the tab, or sent from the device's ADC page (&kind=adc)
    files from the device's Write/Read page stay on the device page only (user 2026-12-02) */
 const ZONE_OF = { super: "admin", admin: "admin", design: "design", rqa: "rqa", service: "service" };
+const rpGen = async (env) => ((await env.DB.prepare("SELECT v FROM rp_meta WHERE k = 'gen'").first()) || { v: 0 }).v;
+const metaBump = (env, k) => env.DB.prepare("INSERT INTO rp_meta (k, v) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET v = v + 1").bind(k).run();
+const rpGenBump = (env) => metaBump(env, "gen");
 async function rpFiles(req, env, u, url) {
   const kind = url.searchParams.get("kind");
   if (!RP_KINDS.includes(kind)) return fail(req, 400, "bad_request");
   const r = await env.DB.prepare(
-    `SELECT f.id, f.name, f.size, f.source, f.device_id, f.created_at, f.rp_kind, f.rp_key, d.name AS device_name, pu.role AS pair_role, u.name AS user_name,
+    `SELECT f.id, f.name, f.size, f.source, f.device_id, f.created_at, f.rp_kind, f.rp_key, f.rp_gen, d.name AS device_name, pu.role AS pair_role, u.name AS user_name,
             m.name AS model_name
        FROM files f LEFT JOIN devices d ON d.id = f.device_id LEFT JOIN users pu ON pu.id = d.paired_by LEFT JOIN users u ON u.id = f.user_id
        LEFT JOIN rp_models m ON m.kind = ? AND m.key = f.rp_key
       WHERE f.rp_kind = ?
       ORDER BY f.created_at DESC LIMIT 500`).bind(kind, kind).all();
+  const gen = await rpGen(env);
   let rows = r.results.map((f) => ({ ...f, zone: f.rp_kind && !f.device_id ? "upload" : ZONE_OF[f.pair_role] || "other" }));
-  if (kind === "pwrs") {                                   // PWRs: the key depends on the families / models -> work it out again while unknown
-    const miss = rows.filter((f) => !f.model_name).slice(0, 50);
+  if (kind === "pwrs") {                                   // PWRs: the key depends on the families / models -> work it out again while unknown,
+    const miss = rows.filter((f) => !f.model_name && (f.rp_gen ?? -1) < gen).slice(0, 50);   // once per change of the lists
     const L = miss.length ? await pwrsLayouts(env) : [];
     for (const f of miss) {
       const d = await env.DB.prepare("SELECT data FROM files WHERE id = ?").bind(f.id).first();
       const k = d ? await pwrsKey(env, bytesOf(d.data), L) : "";
-      if (k !== (f.rp_key || "")) { await env.DB.prepare("UPDATE files SET rp_key = ? WHERE id = ?").bind(k, f.id).run(); f.rp_key = k; }
+      await env.DB.prepare("UPDATE files SET rp_key = ?, rp_gen = ? WHERE id = ?").bind(k, gen, f.id).run(); f.rp_key = k;
       const m = k ? await env.DB.prepare("SELECT name FROM rp_models WHERE kind = 'pwrs' AND key = ?").bind(k).first() : null;
       f.model_name = m ? m.name : null;
     }
   }
   if (u.role === "service") rows = rows.filter((f) => f.zone === "service");
-  return json(req, { files: rows });
+  return json(req, { files: rows.map(({ rp_gen, ...f }) => f), gen });
 }
 async function rpExport(req, env, url) {
   const k = url.searchParams.get("kind"), only = RP_KINDS.includes(k) ? k : null;
@@ -886,6 +907,8 @@ async function devPoll(req, env, d, url) {
     await env.DB.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").bind(t, d.id).run();
   const fw = String(url.searchParams.get("fw") || "").slice(0, 20);     // device flashed with new firmware: write only when it differs
   if (fw && fw !== d.fw) await env.DB.prepare("UPDATE devices SET fw = ? WHERE id = ?").bind(fw, d.id).run();
+  if ((fw && fw !== d.fw) || t - d.last_seen > ONLINE_S) await metaBump(env, "data");   // came online / new firmware: open pages reload
+  // (going offline is no event: the web works it out from last_seen itself)
   const j = await env.DB.prepare(
     `SELECT j.id, j.kind, j.file_id, f.name, f.size, f.preset FROM jobs j JOIN files f ON f.id = j.file_id
       WHERE j.device_id = ? AND j.status = 'pending' ORDER BY j.id LIMIT 1`).bind(d.id).first();
@@ -915,8 +938,88 @@ async function devUpload(req, env, d, url) {
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
 
+// report profiles (R1): every role reads (needed to draw a report), super / admin change
+async function rpRoute(req, env, u, url, p, M) {
+  let m;
+  if (p === "/api/rp/families" && M === "GET") return rpFamilies(req, env);
+  if (p === "/api/rp/models" && M === "GET") return rpModels(req, env);
+  if (p === "/api/rp/files" && M === "GET") return rpFiles(req, env, u, url);
+  if ((m = p.match(/^\/api\/rp\/families\/(\d+)$/)) && M === "GET") return rpFamily(req, env, Number(m[1]));
+  if (!canManage(u)) return fail(req, 403, "admin_only");
+  if (p === "/api/rp/export" && M === "GET") return rpExport(req, env, url);
+  if (p === "/api/rp/import" && M === "POST") return rpImport(req, env, u, url);
+  if (p === "/api/rp/families" && M === "POST") return rpFamilyCreate(req, env, u);
+  if ((m = p.match(/^\/api\/rp\/families\/(\d+)$/))) {
+    if (M === "PUT") return rpFamilySave(req, env, u, Number(m[1]));
+    if (M === "DELETE") return rpFamilyDelete(req, env, Number(m[1]));
+  }
+  if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/publish$/)) && M === "POST") return rpPublish(req, env, u, Number(m[1]));
+  if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/versions$/)) && M === "GET") return rpVersions(req, env, Number(m[1]));
+  if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/revert$/)) && M === "POST") return rpRevert(req, env, u, Number(m[1]));
+  if (p === "/api/rp/models" && M === "POST") return rpModelSave(req, env, u, 0);
+  if (p === "/api/rp/approvers" && M === "GET") return rpApprovers(req, env, u);
+  if (p === "/api/rp/requests/mine" && M === "GET") return rpMine(req, env, u);
+  if (p === "/api/rp/requests" && M === "GET") return rpRequests(req, env, u, url);
+  if ((m = p.match(/^\/api\/rp\/requests\/(\d+)$/)) && M === "GET") return rpRequest(req, env, Number(m[1]));
+  if ((m = p.match(/^\/api\/rp\/requests\/(\d+)\/(review|cancel|override)$/)) && M === "POST")
+    return (m[2] === "review" ? rpReview : m[2] === "cancel" ? rpRequestCancel : rpRequestOverride)(req, env, u, Number(m[1]));
+  if ((m = p.match(/^\/api\/rp\/models\/(\d+)$/))) {
+    if (M === "PUT") return rpModelSave(req, env, u, Number(m[1]));
+    if (M === "DELETE") return rpModelDelete(req, env, u, Number(m[1]));
+  }
+  return fail(req, 404, "no_route");
+}
+
 // ---------- router ----------
+/* "data" counter (2026-12-08, D1 free tier): +1 after every change (web or device; not login, pairing codes or polls).
+   Open pages ask GET /api/sync every 10 s (reads only the counters) and reload their lists only when it moved */
+const NO_BUMP = new Set(["/api/login", "/api/register", "/api/password", "/dev/pair/start", "/dev/pair/check", "/dev/poll"]);
 async function route(req, env) {
+  const res = await route0(req, env);
+  if (req.method !== "GET" && res.status < 300 && !NO_BUMP.has(new URL(req.url).pathname.replace(/\/+$/, ""))) await metaBump(env, "data");
+  return res;
+}
+async function syncState(req, env) {                // token signature only (no users row): counters are not secret
+  const m = (req.headers.get("Authorization") || "").match(/^Bearer (\d+)\.(\d+)\.([\w-]+)$/);
+  if (!m || Number(m[2]) < now() || !same(await hmac(env, `${m[1]}.${m[2]}`), m[3])) return fail(req, 401, "login");
+  const r = (await env.DB.prepare("SELECT k, v FROM rp_meta WHERE k IN ('data', 'gen')").all()).results;
+  const o = { data: 0, gen: 0, now: now() };
+  for (const x of r) o[x.k] = x.v;
+  return json(req, o);
+}
+/* usage bar on the web (2026-12-08): today's (UTC day, resets 07:00 Thai time) account-wide free-plan use from the
+   Cloudflare GraphQL Analytics API - no D1 rows. Needs secrets CF_API_TOKEN (Account Analytics: Read) + CF_ACCOUNT_ID.
+   Kept 5 min per Worker instance (Cloudflare itself lags a few minutes) */
+const USAGE_MAX = { read: 5000000, write: 100000, req: 100000 };   // free plan per day
+const USAGE_TTL = 300;
+let usageCache = null;
+async function usageState(req, env) {
+  const m = (req.headers.get("Authorization") || "").match(/^Bearer (\d+)\.(\d+)\.([\w-]+)$/);
+  if (!m || Number(m[2]) < now() || !same(await hmac(env, `${m[1]}.${m[2]}`), m[3])) return fail(req, 401, "login");
+  if (!env.CF_API_TOKEN || !env.CF_ACCOUNT_ID) return json(req, { ok: false, reason: "not_set" });
+  const t = now();
+  if (!usageCache || t - usageCache.at >= (usageCache.ok ? USAGE_TTL : 60)) {
+    const d = new Date(), day = d.toISOString().slice(0, 10);
+    const reset = Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) / 1000);
+    const query = `query ($a: string!, $d: Date!, $s: Time!, $e: Time!) { viewer { accounts(filter: { accountTag: $a }) {
+      d1AnalyticsAdaptiveGroups(limit: 10000, filter: { date: $d }) { sum { rowsRead rowsWritten } }
+      workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: $s, datetime_lt: $e }) { sum { requests } } } } }`;
+    try {
+      const r = await fetch("https://api.cloudflare.com/client/v4/graphql", { method: "POST",
+        headers: { Authorization: "Bearer " + env.CF_API_TOKEN, "Content-Type": "application/json" },
+        body: JSON.stringify({ query, variables: { a: env.CF_ACCOUNT_ID, d: day, s: day + "T00:00:00Z", e: new Date(reset * 1000).toISOString() } }) });
+      const g = await r.json();
+      const acc = g && g.data && g.data.viewer && g.data.viewer.accounts && g.data.viewer.accounts[0];
+      if (!acc) throw new Error((g && g.errors && g.errors[0] && g.errors[0].message) || "HTTP " + r.status);
+      const add = (rows, k) => (rows || []).reduce((n, x) => n + Number((x.sum || {})[k] || 0), 0);
+      usageCache = { ok: true, at: t, reset, max: USAGE_MAX,
+        read: add(acc.d1AnalyticsAdaptiveGroups, "rowsRead"), write: add(acc.d1AnalyticsAdaptiveGroups, "rowsWritten"),
+        req: add(acc.workersInvocationsAdaptive, "requests") };
+    } catch (e) { usageCache = { ok: false, at: t, reason: "api", error: String(e && e.message || e).slice(0, 200) }; }
+  }
+  return json(req, usageCache);
+}
+async function route0(req, env) {
     const url = new URL(req.url);
     const p = url.pathname.replace(/\/+$/, "");
     const M = req.method;
@@ -940,6 +1043,8 @@ async function route(req, env) {
       }
 
       // web side
+      if (p === "/api/sync" && M === "GET") return syncState(req, env);
+      if (p === "/api/usage" && M === "GET") return usageState(req, env);
       if (p === "/api/register" && M === "POST") return register(req, env);
       if (p === "/api/login" && M === "POST") return login(req, env);
       const u = await webUser(req, env);
@@ -956,33 +1061,9 @@ async function route(req, env) {
 
       // report profiles (R1): every role reads (needed to draw a report), super / admin change
       if (p.startsWith("/api/rp/")) {
-        if (p === "/api/rp/families" && M === "GET") return rpFamilies(req, env);
-        if (p === "/api/rp/models" && M === "GET") return rpModels(req, env);
-        if (p === "/api/rp/files" && M === "GET") return rpFiles(req, env, u, url);
-        if ((m = p.match(/^\/api\/rp\/families\/(\d+)$/)) && M === "GET") return rpFamily(req, env, Number(m[1]));
-        if (!canManage(u)) return fail(req, 403, "admin_only");
-        if (p === "/api/rp/export" && M === "GET") return rpExport(req, env, url);
-        if (p === "/api/rp/import" && M === "POST") return rpImport(req, env, u, url);
-        if (p === "/api/rp/families" && M === "POST") return rpFamilyCreate(req, env, u);
-        if ((m = p.match(/^\/api\/rp\/families\/(\d+)$/))) {
-          if (M === "PUT") return rpFamilySave(req, env, u, Number(m[1]));
-          if (M === "DELETE") return rpFamilyDelete(req, env, Number(m[1]));
-        }
-        if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/publish$/)) && M === "POST") return rpPublish(req, env, u, Number(m[1]));
-        if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/versions$/)) && M === "GET") return rpVersions(req, env, Number(m[1]));
-        if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/revert$/)) && M === "POST") return rpRevert(req, env, u, Number(m[1]));
-        if (p === "/api/rp/models" && M === "POST") return rpModelSave(req, env, u, 0);
-        if (p === "/api/rp/approvers" && M === "GET") return rpApprovers(req, env, u);
-        if (p === "/api/rp/requests/mine" && M === "GET") return rpMine(req, env, u);
-        if (p === "/api/rp/requests" && M === "GET") return rpRequests(req, env, u, url);
-        if ((m = p.match(/^\/api\/rp\/requests\/(\d+)$/)) && M === "GET") return rpRequest(req, env, Number(m[1]));
-        if ((m = p.match(/^\/api\/rp\/requests\/(\d+)\/(review|cancel|override)$/)) && M === "POST")
-          return (m[2] === "review" ? rpReview : m[2] === "cancel" ? rpRequestCancel : rpRequestOverride)(req, env, u, Number(m[1]));
-        if ((m = p.match(/^\/api\/rp\/models\/(\d+)$/))) {
-          if (M === "PUT") return rpModelSave(req, env, u, Number(m[1]));
-          if (M === "DELETE") return rpModelDelete(req, env, u, Number(m[1]));
-        }
-        return fail(req, 404, "no_route");
+        const res = await rpRoute(req, env, u, url, p, M);
+        if (M !== "GET" && res.status < 300) await rpGenBump(env);      // something in the lists may have changed
+        return res;
       }
 
       // changes: not for service (read only)

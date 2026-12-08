@@ -85,6 +85,17 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .tabs a { color: var(--muted); text-decoration: none; padding: 6px 16px; border-radius: 99px; font-weight: 500; white-space: nowrap; }
 .tabs a.on { color: var(--head); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .me { display: flex; align-items: center; gap: 8px; }
+/* today's free-plan use (Cloudflare Analytics via /api/usage): one thin bar per limit under the user */
+.me-col { display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+.usage { display: flex; gap: 10px; align-items: flex-end; font: 500 10px var(--f-mono); color: var(--muted); cursor: default; }
+.usage .u { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.usage .u b { font-weight: 500; white-space: nowrap; display: flex; justify-content: space-between; gap: 4px; }
+.usage .bar { height: 4px; border-radius: 99px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.usage .bar i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+.usage .u.warn .bar i { background: #f5b041; } .usage .u.warn b em { color: #f5b041; }
+.usage .u.bad .bar i { background: var(--red, #ff5d6c); } .usage .u.bad b em { color: var(--red, #ff5d6c); }
+.usage b em { font-style: normal; color: var(--head); }
+.usage .rs { white-space: nowrap; }
 .me-name { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; font-size: 13px; color: var(--head); max-width: 22ch; }
 .me-name > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .me-role { font-size: 11px; color: var(--muted); }

@@ -528,7 +528,7 @@ $("#rp-export").addEventListener("click", async () => {
 RP.open = new Set();                                      // families opened in the settings list
 async function rpAdminList() {
   if (!canManage()) return;
-  await rpLoadLists(true);
+  await rpLoadLists();                                  // loadRpt already reloaded them if they changed (D1 rows read)
   const fams = RP.families.filter((f) => f.kind === RP.kind);
   const modsOf = (fid) => RP.models.filter((m) => m.kind === RP.kind && m.family_id === fid);
   const hidN = (m) => ((m.overrides || {}).hide || []).length;
@@ -743,7 +743,9 @@ async function loadRpt() {
   $("#rpt-up").hidden = !canEdit();
   $("#rpt-admin").hidden = !canManage();
   $("#rpt-admin-title").textContent = name + " settings";
-  const [r] = await Promise.all([api("/api/rp/files?kind=" + k), rpLoadLists(true)]);
+  const r = await api("/api/rp/files?kind=" + k);                       // every 10 s: the model lists only when they changed (D1 rows read)
+  if (!RP.models || r.gen !== RP.gen) await rpLoadLists(true);
+  RP.gen = r.gen;
   RP.list = r.files;
   const zones = RP_ZONES.filter(([z]) => (me.role === "service" ? z === "service" : z !== "other" || RP.list.some((f) => f.zone === "other")));
   if (!zones.some(([z]) => z === RP.zone)) RP.zone = (zones.find(([z]) => RP.list.some((f) => f.zone === z)) || zones[0])[0];   // first zone that has files

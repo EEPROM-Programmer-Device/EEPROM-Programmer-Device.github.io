@@ -58,6 +58,26 @@ Worker → Edit code → วาง `worker.js` ใหม่ → Deploy เท่
 Worker → Edit code → วาง `worker.js` ใหม่ → Deploy (ข้อมูลใน D1 ไม่หาย)
 ถ้า `schema.sql` มีตารางใหม่ ให้รันใน Console อีกรอบ (ใช้ `IF NOT EXISTS` รันซ้ำได้)
 
+## แถบบอกการใช้งานรายวัน (หัวเว็บ ใต้ชื่อผู้ใช้)
+เว็บแสดงว่าวันนี้ใช้โควตาฟรีไปกี่ % (D1 read, D1 write, Worker requests) อ่านจาก Cloudflare Analytics ไม่กิน D1 / ไม่เสียเงิน
+ไม่ตั้งค่า = ไม่มีแถบ (เว็บใช้ได้ปกติ)
+
+1. สร้าง token: รูปคนมุมขวาบน → **My Profile → API Tokens → Create Token → Custom token (Get started)**
+   - Token name: `epd-usage-read`
+   - Permissions: **Account** · **Account Analytics** · **Read** (อย่างเดียวพอ อ่านสถิติได้อย่างเดียว แก้อะไรไม่ได้)
+   - Account Resources: Include · บัญชีของคุณ
+   - Continue → Create Token → คัดลอก token (โชว์ครั้งเดียว)
+2. หา Account ID: หน้า **Workers & Pages** (หรือหน้าแรกของบัญชี) แถบขวามี **Account ID** → คัดลอก
+3. Worker `eeprom-programmer-device` → **Settings → Variables and Secrets → Add** (Type = **Secret**)
+| ชื่อ | ค่า |
+|---|---|
+| `CF_API_TOKEN` | token จากข้อ 1 |
+| `CF_ACCOUNT_ID` | Account ID จากข้อ 2 |
+4. Deploy แล้วรีเฟรชเว็บ: แถบขึ้นใต้ชื่อ (อัปเดตทุก 5 นาที, Cloudflare นับช้ากว่าจริง 2–5 นาที, รีเซ็ต 07:00 เวลาไทย)
+   - ขึ้น "usage: not available" = token / Account ID ผิด หรือสิทธิ์ไม่ใช่ Account Analytics: Read (เอาเมาส์ชี้ดูข้อความ error)
+   - ตัวเลขเป็นของ**ทั้งบัญชี** (ทุก Worker / ทุก D1 ในบัญชีเดียวกันรวมกัน ตรงกับลิมิตจริง)
+
 ## ขีดจำกัดของแผนฟรี (พอสำหรับเครื่องไม่กี่เครื่อง)
-- Worker: 100,000 request / วัน → เครื่อง 1 เครื่อง poll ทุก 10 s = 8,640 / วัน
+- Worker: 100,000 request / วัน **รวมทั้งบัญชี** → เครื่อง 1 เครื่อง poll ทุก 10 s = 8,640 / วัน, หน้าเว็บเปิดค้าง 1 หน้า (sync ทุก 10 s) = 8,640 / วัน ต่อชั่วโมงที่เปิดบนจอ ≈ 360
+- D1: อ่าน 5,000,000 แถว / วัน (นับทุกแถวที่ query สแกน)
 - D1: เขียน 100,000 แถว / วัน (last_seen เขียนไม่เกินทุก 30 s ต่อเครื่อง), พื้นที่ 5 GB, ไฟล์ .bin ละไม่เกิน 32 KB

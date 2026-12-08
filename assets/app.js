@@ -6,6 +6,15 @@ const APP_VER = "Release Version " + String((window.EPD_CONFIG && window.EPD_CON
 document.querySelectorAll("[data-appver]").forEach((el) => { el.textContent = APP_VER; });
 const K_TOKEN = "epd_token", K_USER = "epd_user";     // own keys: never shared with other sites' storage
 const REFRESH_MS = 10000;
+const IDLE_MS = 300000, IDLE_REFRESH_MS = 60000;   // no mouse / key / touch for 5 min = sync every 60 s (saves Worker requests)
+const ONLINE_S = 150;                              // same as ONLINE_S in worker.js
+let lastInput = Date.now(), lastSync = 0;
+["pointerdown", "pointermove", "keydown", "wheel", "touchstart"].forEach((e) => document.addEventListener(e, () => {
+  const was = Date.now() - lastInput >= IDLE_MS;
+  lastInput = Date.now();
+  if (was && timer && !document.hidden && !$("#dlg").open) refresh();   // back from idle: catch up now
+}, { passive: true, capture: true }));
+const syncDue = () => Date.now() - lastInput < IDLE_MS || Date.now() - lastSync >= IDLE_REFRESH_MS - 500;
 const FILE_MAX = 32768;
 // same list and order as kPresets[] in the firmware (eeprom.c) and PRESETS in worker.js: [name, kbit, SUM address (0 = none)]
 const PRESETS = [
@@ -262,6 +271,7 @@ $("#f-register").addEventListener("submit", async (ev) => {
 
 function signOut() {
   token = null; me = null;
+  clearInterval(usageTimer); $("#usage").hidden = true;
   store(K_TOKEN, null); store(K_USER, null);
   showAuth("login");
 }
@@ -282,6 +292,7 @@ function showApp() {
   $("#app").hidden = false;
   roleUi();
   route();
+  startUsage();
   api("/api/me").then((r) => {                         // role may have changed since last sign-in
     const was = me.role;
     me = r.user; store(K_USER, JSON.stringify(me));
@@ -315,26 +326,92 @@ function route() {
   document.querySelectorAll(".view").forEach((s) => (s.hidden = s.id !== "v-" + v));
   setTab(v === "device" ? "devices" : v === "report" || v === "rpt" || v === "fam" ? RP.kind || "adc" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
   stopTimer();
+  SYNC.key = "";                                          // (re)opened view: load it now
   if (v === "edit") { openEditor(Number(em[1])); return; }
   if (v === "report") { openReport(Number(rm[1])); return; }   // report: no auto refresh        // editor: no auto refresh (it would reset typing)
   if (v === "fam") { openFamily(Number(fm[1])); return; }   // family editor: no auto refresh (it would reset typing)
   refresh();
-  if (v !== "admin") timer = setInterval(() => { if (!document.hidden && !$("#dlg").open) refresh(); }, REFRESH_MS);
+  if (v !== "admin") timer = setInterval(() => { if (!document.hidden && !$("#dlg").open && syncDue()) refresh(); }, REFRESH_MS);
 }
 function setTab(t) { document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.view === t)); }
 function stopTimer() { clearInterval(timer); timer = 0; }
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && token && !$("#app").hidden) refresh(); });
 
+/* usage bar (every role): today's free-plan use of the Cloudflare account, every 5 min while the page is shown.
+   /api/usage reads Cloudflare Analytics, not D1. Not set up on the Worker = no bar */
+const USAGE_MS = 300000;
+let usageTimer = 0, usageAt = 0;
+async function loadUsage() {
+  const el = $("#usage");
+  if (!token || document.hidden) return;
+  usageAt = Date.now();
+  let u;
+  try { u = await api("/api/usage"); } catch { return; }
+  if (!u.ok) { el.hidden = u.reason === "not_set"; if (!el.hidden) { el.innerHTML = '<span class="rs">usage: not available</span>'; el.title = u.error || ""; } return; }
+  const n = (v) => Number(v).toLocaleString("en-US");
+  const bar = (k, name, what) => {
+    const pc = Math.min(100, (u[k] / u.max[k]) * 100), cls = pc >= 90 ? " bad" : pc >= 70 ? " warn" : "";
+    return `<div class="u${cls}" title="${what}: ${n(u[k])} / ${n(u.max[k])} today (${pc.toFixed(1)}%)"><b>${name}<em>${pc < 1 && u[k] ? "<1" : Math.round(pc)}%</em></b><div class="bar"><i style="width:${pc.toFixed(1)}%"></i></div></div>`;
+  };
+  const rs = new Date(u.reset * 1000), hh = (v) => String(v).padStart(2, "0");
+  el.innerHTML = bar("read", "D1 read", "D1 rows read") + bar("write", "D1 write", "D1 rows written") + bar("req", "Requests", "Worker requests") +
+    `<span class="rs" title="Free plan, whole Cloudflare account. Updated ${hh(new Date(u.at * 1000).getHours())}:${hh(new Date(u.at * 1000).getMinutes())} (Cloudflare counts a few minutes late)">resets ${hh(rs.getHours())}:${hh(rs.getMinutes())}</span>`;
+  el.hidden = false;
+  usageWarn(u);
+}
+/* popup once per level (80 %, 95 %) per limit per Cloudflare day, per browser (localStorage epd_uwarn) */
+function usageWarn(u) {
+  const day = String(u.reset), names = { read: "D1 rows read", write: "D1 rows written", req: "Worker requests" };
+  let seen; try { seen = JSON.parse(localStorage.getItem("epd_uwarn") || "{}"); } catch { seen = {}; }
+  if (seen.day !== day) seen = { day };
+  const hit = [];
+  for (const k of ["read", "write", "req"]) {
+    const pc = (u[k] / u.max[k]) * 100, lv = pc >= 95 ? 95 : pc >= 80 ? 80 : 0;
+    if (lv && (seen[k] || 0) < lv) hit.push([k, lv, pc]);
+  }
+  if (!hit.length || $("#dlg").open) return;             // a dialog is open: warn on the next check
+  for (const [k, lv] of hit) seen[k] = lv;
+  try { localStorage.setItem("epd_uwarn", JSON.stringify(seen)); } catch { /* private mode: may warn again */ }
+  const rs = new Date(u.reset * 1000), hh = (v) => String(v).padStart(2, "0");
+  ask("Free plan almost used today", `<p>${hit.map(([k, , pc]) => `<b>${names[k]}</b>: ${Math.round(pc)}% (${Number(u[k]).toLocaleString("en-US")} / ${Number(u.max[k]).toLocaleString("en-US")})`).join("<br>")}</p>
+    <p class="small">At 100% the web and the devices stop working until the reset at <b>${hh(rs.getHours())}:${hh(rs.getMinutes())}</b>.
+    Close pages you are not using (an open page asks the server every 10 s).</p>`, { ok: "OK", cancel: false });
+}
+function startUsage() {
+  clearInterval(usageTimer);
+  loadUsage();
+  usageTimer = setInterval(loadUsage, USAGE_MS);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && token && Date.now() - usageAt >= USAGE_MS) loadUsage(); });
+
+/* D1 free tier (rows read / day): every 10 s ask only GET /api/sync (2 rows: change counters), reload the page's lists
+   only when something changed (Worker "data" +1 on every change, "gen" = report models / requests), the view changed,
+   or a device shown online has gone quiet (going offline is no event on the server: worked out here from last_seen) */
+const SYNC = { data: -1, gen: -1, key: "", off: 0 };
+const srvNow = () => Date.now() / 1000 + SYNC.off;
+const devQuiet = () => (view === "devices" || view === "device") &&
+  (devices || []).some((d) => d.online && srvNow() - d.last_seen > ONLINE_S);
 async function refresh() {
   if (view === "edit") return;
+  lastSync = Date.now();
   try {
-    if (view === "devices") await loadDevices();
-    else if (view === "device") await loadDevice();
-    else if (view === "files") await loadFiles();
-    else if (view === "admin") await loadUsers();
-    else if (view === "rpt") await loadRpt();
-    if (view !== "rpt" && typeof rqBadges === "function") rqBadges();      // R3: approvals waiting for me (loadRpt does it itself)
+    const s = await api("/api/sync");
+    SYNC.off = s.now - Date.now() / 1000;
+    const key = view + "|" + (view === "device" ? devId : view === "rpt" ? RP.kind : "");
+    const genCh = s.gen !== SYNC.gen;
+    if (s.data !== SYNC.data || key !== SYNC.key || devQuiet()) {
+      SYNC.data = s.data; SYNC.gen = s.gen; SYNC.key = key;
+      try {
+        if (view === "devices") await loadDevices();
+        else if (view === "device") await loadDevice();
+        else if (view === "files") await loadFiles();
+        else if (view === "admin") await loadUsers();
+        else if (view === "rpt") await loadRpt();
+      } catch (e) { SYNC.data = -1; throw e; }                          // load again next time
+    }
+    SYNC.gen = s.gen;
+    if (genCh && view !== "rpt" && typeof rqBadges === "function") rqBadges();   // R3: approvals waiting for me (loadRpt does it itself)
   } catch (e) { if (e.code !== "login") toast(errText(e), true); }
 }
 
