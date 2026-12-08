@@ -93,6 +93,7 @@ const ERR = {
   bad_family: "Pick a family of the same kind.",
   family_in_use: "Models still use this family. Move or delete them first.",
   name_taken: "This name is already used.",
+  changed: "Someone else saved this in the meantime. Open it again.",
   no_preset: "This file has no preset yet. Open it in Edit, pick the preset and save it first.",
   not_found: "File not found (deleted?).",
 };
@@ -271,11 +272,14 @@ function roleUi() {
 
 function route() {
   if (!token) return showAuth();
+  if (!feLeave()) return;                                // family editor: unsaved changes (famedit.js)
   let v = (location.hash || "#devices").slice(1);
   const em = v.match(/^edit-(\d+)$/);
   const dm = v.match(/^device-([A-Z0-9-]+)$/);
   const rm = v.match(/^report-(\d+)$/);
-  if (em) v = "edit";
+  const fm = v.match(/^family-(\d+)$/);
+  if (fm && canManage()) v = "fam";
+  else if (em) v = "edit";
   else if (rm) v = "report";
   else if (dm) { v = "device"; devId = dm[1]; }
   else if (v === "adc" || v === "pwrs") { RP.kind = v; v = "rpt"; }
@@ -283,10 +287,11 @@ function route() {
   if ((v === "files" || v === "edit") && !canEdit()) v = "devices";   // service: read only
   view = v;
   document.querySelectorAll(".view").forEach((s) => (s.hidden = s.id !== "v-" + v));
-  setTab(v === "device" ? "devices" : v === "report" || v === "rpt" ? RP.kind || "adc" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
+  setTab(v === "device" ? "devices" : v === "report" || v === "rpt" || v === "fam" ? RP.kind || "adc" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
   stopTimer();
   if (v === "edit") { openEditor(Number(em[1])); return; }
   if (v === "report") { openReport(Number(rm[1])); return; }   // report: no auto refresh        // editor: no auto refresh (it would reset typing)
+  if (v === "fam") { openFamily(Number(fm[1])); return; }   // family editor: no auto refresh (it would reset typing)
   refresh();
   if (v !== "admin") timer = setInterval(() => { if (!document.hidden && !$("#dlg").open) refresh(); }, REFRESH_MS);
 }

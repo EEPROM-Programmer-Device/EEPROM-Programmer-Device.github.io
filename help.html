@@ -43,7 +43,7 @@
   <nav class="toc" aria-label="Contents">
     <a href="#idea">หลักการ</a><a href="#steps">ขั้นตอน</a><a href="#model">เพิ่ม / แก้รุ่น</a><a href="#hide">ช่อง Show on the report</a>
     <a href="#bundle">ไฟล์ JSON</a><a href="#family">ตระกูล (profile)</a><a href="#series">series</a><a href="#graphs">graphs</a>
-    <a href="#tables">ตาราง</a><a href="#overrides">overrides ของรุ่น</a><a href="#check">เช็คก่อน Publish</a>
+    <a href="#tables">ตาราง</a><a href="#overrides">overrides ของรุ่น</a><a href="#check">เช็คก่อน Publish</a><a href="#editor">หน้าแก้ตระกูล</a>
   </nav>
 
   <h2 id="idea">1. หลักการ: ตระกูล (Family) กับ รุ่น (Model)</h2>
@@ -51,7 +51,7 @@
     <tr><th></th><th>ตระกูล (Family)</th><th>รุ่น (Model)</th></tr>
     <tr><td>คืออะไร</td><td>แผนที่ EEPROM + วิธีแปลงค่า + หน้าตากราฟ / ตาราง ของบอร์ดกลุ่มหนึ่ง</td><td>เลขที่อ่านจากชิป → ใช้ตระกูลไหน + ซ่อนอะไร</td></tr>
     <tr><td>ต่างกันเมื่อ</td><td>address เดียวกันแต่<b>ความหมายต่างกัน</b>, แปลงค่าคนละสูตร, มีกราฟ / ตารางที่อีกกลุ่มไม่มี</td><td>รุ่นเล็ก<b>ไม่มี</b>บางอย่าง (เช่น ไม่มี Vacuum, ไม่มี Ice maker)</td></tr>
-    <tr><td>แก้ที่ไหน</td><td>ไฟล์ JSON → Import → Publish</td><td>หน้าเว็บ: + Add model / Edit (ไม่ต้องใช้ JSON)</td></tr>
+    <tr><td>แก้ที่ไหน</td><td>หน้าเว็บ: ปุ่ม <b>Edit</b> ในตาราง Families (หัวข้อ 12) หรือไฟล์ JSON → Import → Publish</td><td>หน้าเว็บ: + Add model / Edit (ไม่ต้องใช้ JSON)</td></tr>
     <tr><td>ตัวอย่าง</td><td>BONA, ALP78, HOSHI, FUJI</td><td>BONA H10 / H20 / H30 / H50</td></tr>
   </table></div>
   <p>หลักง่ายๆ: <b>ตระกูล = ชุดที่ครบที่สุด</b> (เช่น แบบรุ่นใหญ่สุด) แล้ว<b>แต่ละรุ่นเอาติ๊กออก</b>ในสิ่งที่ไม่มี</p>
@@ -66,8 +66,9 @@
   <h2 id="steps">2. ขั้นตอนที่ใช้บ่อย</h2>
   <ol>
     <li><b>รุ่นใหม่ในตระกูลที่มีอยู่แล้ว</b> (บ่อยที่สุด): + Add model → ใส่ key, ชื่อ, เลือกตระกูล → เอาติ๊กออกในสิ่งที่รุ่นนี้ไม่มี → Save</li>
-    <li><b>ตระกูลใหม่</b>: เตรียมไฟล์ JSON (คัดลอกตระกูลที่ใกล้ที่สุดด้วย Export JSON แล้วแก้) → Import JSON → เปิดรายงานไฟล์จริงตรวจ → <b>Publish</b></li>
-    <li><b>แก้ตระกูลเดิม</b>: Export JSON → แก้ → Import (ตระกูลชื่อเดิมจะได้<b>ร่าง</b> ยังไม่มีผลกับรายงาน) → ตรวจ → Publish</li>
+    <li><b>ตระกูลใหม่</b>: เปิดตระกูลที่ใกล้ที่สุด (Edit) → <b>Duplicate</b> → แก้ส่วนที่ต่าง ดู Preview → Save draft → <b>Publish</b> → ย้ายรุ่นมาตระกูลใหม่ด้วย Edit model</li>
+    <li><b>แก้ตระกูลเดิม</b>: Edit → แก้ → Save draft (ยังไม่มีผลกับรายงาน) → ดู Preview กับไฟล์จริง → Publish</li>
+    <li>ทางเลือก: Export JSON → แก้ในเครื่อง → Import (ตระกูลชื่อเดิมจะได้<b>ร่าง</b>) → Publish</li>
   </ol>
   <div class="note">Import JSON ในแท็บ ADC รับเฉพาะข้อมูลชนิด <code>adc</code> ข้อมูลชนิดอื่นในไฟล์จะถูกข้ามและบอกจำนวน (แท็บ PWRs ก็เช่นกัน)</div>
   <div class="note warn">ไฟล์ JSON มีแผนที่ EEPROM ของบริษัท <b>ห้ามใส่ไว้ใน repo เว็บ</b> (เป็นสาธารณะ) เก็บไว้ในเครื่องหรือโฟลเดอร์ที่ ignore แล้วเท่านั้น</div>
@@ -78,6 +79,8 @@
     <tr><td>Model key</td><td>ADC: ตัวเลข 5 หลัก (ซ้ำกับรุ่นอื่นไม่ได้) / PWRs: drawing no. ตัวอักษร + ตัวเลข 4–20 ตัว</td></tr>
     <tr><td>Name</td><td>ชื่อที่ขึ้นเป็น <b>Card Type</b> บนรายงาน (ช่องว่างจะกลายเป็น _ เช่น <code>BONA H50</code> → <code>BONA_H50</code>)</td></tr>
     <tr><td>Family</td><td>ตระกูลที่ใช้ถอดข้อมูล (ตระกูลที่ยังไม่ Publish มีป้าย <i>not published</i>)</td></tr>
+    <tr><td>Changes from the family</td><td><b>Thermistor sensor per series</b>: รุ่นนี้ใช้เซนเซอร์คนละตัวกับตระกูล (เช่น ambient ใช้ TC2) · <b>Voltage</b>: vs / ratio / peak ของรุ่นนี้ (เช่น บอร์ด 3.3 V) ·
+      <b>Other changes (JSON)</b>: เปลี่ยนอย่างอื่นของตระกูล (ดูหัวข้อ 10) · เว้นว่าง = ใช้ของตระกูล</td></tr>
     <tr><td>Show on the report</td><td>ติ๊ก = แสดง / ไม่ติ๊ก = รุ่นนี้ไม่มี (ดูหัวข้อถัดไป)</td></tr>
   </table></div>
   <p>Delete รุ่นแล้ว ไฟล์ไม่หาย แค่รายงานของ key นั้นกลับเป็น <i>Unknown model</i></p>
@@ -192,7 +195,7 @@
   "series": { "ambient": { "sensor": "TC2" } },        // รุ่นนี้ใช้เซนเซอร์ ambient คนละตัว
   "volt":   { "vs": 3.3, "ratio": 0.006666667 }        // บอร์ด 3.3 V
 }</code></pre>
-  <p><code>series</code> / <code>volt</code> / ช่องอื่น จะ<b>รวมทับ</b>ค่าของตระกูลทีละช่อง (ส่วนที่ไม่ได้เขียนใช้ของตระกูล) · Edit model เก็บ <code>series</code> / <code>volt</code> เดิมไว้ให้ (ในรายการรุ่นจะมีป้าย <i>+ sensor / volt</i>)</p>
+  <p><code>series</code> / <code>volt</code> / ช่องอื่น จะ<b>รวมทับ</b>ค่าของตระกูลทีละช่อง (ส่วนที่ไม่ได้เขียนใช้ของตระกูล) · ในหน้าต่าง Edit model: <code>sensor</code> / <code>volt</code> แก้ผ่านฟอร์ม, ที่เหลืออยู่ในช่อง <i>Other changes (JSON)</i> (ในรายการรุ่นจะมีป้าย <i>+ sensor / volt</i>)</p>
 
   <h2 id="check">11. เช็คก่อน Publish</h2>
   <ol>
@@ -203,6 +206,31 @@
     <li>ตรงแล้วกด <b>Publish</b> · ทุก Publish เก็บประวัติไว้ (ย้อนเวอร์ชันได้)</li>
   </ol>
   <div class="note">ถ้า JSON ผิดรูปแบบ (เช่น ลืม comma) Import จะขึ้น "Not a JSON file." · ใน JSON จริงห้ามมีคอมเมนต์ <code>//</code> (ในคู่มือนี้ใส่ไว้อธิบายเท่านั้น)</div>
+
+  <h2 id="editor">12. หน้าแก้ตระกูล (Edit)</h2>
+  <p>แท็บ ADC / PWRs → settings → ตาราง Families → ปุ่ม <b>Edit</b> · แก้ได้เฉพาะ ADMIN / Extra ADMIN · แก้ที่<b>ร่าง</b> รายงานยังใช้ฉบับที่ Publish จนกว่าจะกด Publish</p>
+  <div class="tblwrap"><table>
+    <tr><th>แท็บ</th><th>แก้อะไร</th></tr>
+    <tr><td>General</td><td>ชื่อตระกูล, ขนาด EEPROM, ไฟเลี้ยงเทอร์มิสเตอร์, log (จำนวนจุด, address จำนวนข้อมูล, วัน), แรงดัน (vs, ratio, peak)</td></tr>
+    <tr><td>Sensors</td><td>ค่าเทอร์มิสเตอร์ T0 / B / R0 / R pair · เปลี่ยนชื่อเซนเซอร์ = เปลี่ยนใน Series ให้ด้วย</td></tr>
+    <tr><td>Series</td><td>ID, ชื่อ, address, วิธีแปลง (ช่องที่ไม่ใช้กับวิธีนั้นจะจาง) · เปลี่ยน ID = เปลี่ยนในกราฟให้ด้วย</td></tr>
+    <tr><td>Graphs</td><td>เลือกกราฟ → หัวข้อ, แกน Y, เส้นระดับ, รายการ (series, ชนิด, สี, สัญลักษณ์, y / y0 / y1 / base / beyond) เรียงลำดับด้วย ↑ ↓ ·
+      ปุ่ม <b>More…</b> = width, scale, offset, series "on" (vacline), ตาราง level map (แถวละ <code>ค่า | y | label</code>)</td></tr>
+    <tr><td>Tables</td><td>Software, Counters, History (รหัส failure), Error table, Cooling · ส่วนที่ไม่มีกด + Add section / Remove section</td></tr>
+    <tr><td>JSON</td><td>ร่างทั้งหมดเป็น JSON (รวมตาราง lookup เช่น humidity) · Apply JSON = แทนร่างด้วยข้อความนี้</td></tr>
+  </table></div>
+  <div class="tblwrap"><table>
+    <tr><th>ปุ่ม</th><th>ทำอะไร</th></tr>
+    <tr><td>Save draft</td><td>บันทึกร่าง · ถ้ามีคนอื่นบันทึกไปก่อนหลังจากที่เปิดหน้า จะถามก่อน (Save anyway = ทับของเขา)</td></tr>
+    <tr><td>Publish</td><td>ร่าง → ใช้จริง เลขเวอร์ชัน major +1 · <b>กดไม่ได้ถ้ามี error</b> (กล่องเช็คด้านบน แดง = error, ส้ม = เตือน กดชื่อแท็บในกล่องเพื่อไปแก้)</td></tr>
+    <tr><td>Discard draft</td><td>ทิ้งร่าง + สิ่งที่ยังไม่บันทึก กลับไปฉบับที่ Publish</td></tr>
+    <tr><td>History</td><td>รายการเวอร์ชันที่เคย Publish → <b>Load as draft</b> แล้ว Publish ซ้ำเพื่อย้อนกลับ (ได้เลขใหม่)</td></tr>
+    <tr><td>Duplicate</td><td>สร้างตระกูลใหม่จากร่างนี้ (ตระกูลเดิมไม่เปลี่ยน)</td></tr>
+  </table></div>
+  <p><b>Preview</b> ท้ายหน้า: เลือกไฟล์ .bin ในแท็บ + รุ่น (หรือ Family only) แล้วรายงานวาดใหม่ทันทีตามที่แก้ แม้ยังไม่ได้บันทึก</p>
+  <p><b>สิ่งที่เช็คให้</b>: address อยู่ในขนาด EEPROM, เซนเซอร์ / series / ตาราง lookup ที่อ้างถึงมีจริง, สี #RRGGBB, แกน Y, ค่าที่แต่ละชนิดรายการต้องมี,
+    และ<b>รุ่นในตระกูล</b>ที่ซ่อนหรือเปลี่ยนรายการที่ไม่มีแล้ว (เตือน: ต้องเปิด Edit model ติ๊กใหม่)</p>
+  <div class="note warn">ลบ / ย้ายกราฟ = เลขกราฟ (g0, g1 …) ของกราฟถัดไปเลื่อน · เปลี่ยนชื่อ series / ตัวนับ / error = ค่า hide ของรุ่นที่ใช้ชื่อเดิมไม่ตรงแล้ว · เช็คกล่องเตือนก่อน Publish</div>
 </main>
 </body>
 </html>

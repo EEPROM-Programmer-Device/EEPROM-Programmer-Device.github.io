@@ -320,7 +320,8 @@ async function rpFamilies(req, env) {
   return json(req, { families: r.results });
 }
 async function rpFamily(req, env, id) {
-  const f = await env.DB.prepare("SELECT id, kind, name, profile, draft, version, updated_at FROM rp_families WHERE id = ?").bind(id).first();
+  const f = await env.DB.prepare(`SELECT f.id, f.kind, f.name, f.profile, f.draft, f.version, f.minor, f.updated_at, u.name AS updated_by_name
+     FROM rp_families f LEFT JOIN users u ON u.id = f.updated_by WHERE f.id = ?`).bind(id).first();
   if (!f) return fail(req, 404, "not_found");
   return json(req, { family: { ...f, profile: JSON.parse(f.profile), draft: f.draft ? JSON.parse(f.draft) : null } });
 }
@@ -336,8 +337,11 @@ async function rpFamilyCreate(req, env, u) {
 }
 async function rpFamilySave(req, env, u, id) {          // save draft (and / or rename); published profile stays until Publish
   const b = await body(req);
-  const f = await env.DB.prepare("SELECT id, kind FROM rp_families WHERE id = ?").bind(id).first();
+  const f = await env.DB.prepare("SELECT id, kind, updated_at FROM rp_families WHERE id = ?").bind(id).first();
   if (!f) return fail(req, 404, "not_found");
+  // family editor sends base = updated_at it loaded: someone else saved in between -> 409, no silent overwrite
+  if (b.base !== undefined && Number(b.base) !== f.updated_at) return fail(req, 409, "changed");
+  const t = now();
   if (b.name !== undefined) {
     const name = String(b.name).trim().slice(0, 40);
     if (!name) return fail(req, 400, "empty_name");
@@ -347,9 +351,9 @@ async function rpFamilySave(req, env, u, id) {          // save draft (and / or 
   if (b.draft !== undefined) {
     const d = b.draft === null ? null : rpJson(b.draft);
     if (b.draft !== null && !d) return fail(req, 400, "bad_profile");
-    await env.DB.prepare("UPDATE rp_families SET draft = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(d, u.id, now(), id).run();
-  }
-  return json(req, { ok: true });
+    await env.DB.prepare("UPDATE rp_families SET draft = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(d, u.id, t, id).run();
+  } else if (b.name !== undefined) await env.DB.prepare("UPDATE rp_families SET updated_by = ?, updated_at = ? WHERE id = ?").bind(u.id, t, id).run();
+  return json(req, { ok: true, updated_at: t });
 }
 async function rpPublish(req, env, u, id) {              // draft -> profile, version + 1, keep a copy in the history
   const f = await env.DB.prepare("SELECT draft, version FROM rp_families WHERE id = ?").bind(id).first();

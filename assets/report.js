@@ -427,7 +427,7 @@ async function rpAdminList() {
       <td class="c">${mods.length}</td>
       <td class="c">${f.version ? rpFamVer(f) : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
       <td class="c small">${esc(f.updated_by_name || "-")}</td>
-      <td class="act">${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>
+      <td class="act"><a class="btn sm" href="#family-${f.id}">Edit</a>${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>
     <tr class="rp-sub" ${open ? "" : "hidden"}><td colspan="6"><table class="rp-mtbl">
       <thead><tr><th>Model key</th><th>Name</th><th>Hidden on report</th><th>Updated by</th><th></th></tr></thead>
       <tbody>${mods.map((m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td>
@@ -455,12 +455,14 @@ async function rpModelDialog(m = {}) {
       <input name="name" required maxlength="60" value="${esc(m.name || "")}" autocomplete="off"></label>
     <label class="form">Family <span class="hint">EEPROM map + how to decode and draw</span>
       <select name="fam">${fams.map((f) => `<option value="${f.id}"${f.id === m.family_id ? " selected" : ""}>${esc(f.name)}${f.version ? "" : " (not published)"}</option>`).join("")}</select></label>
+    <div class="form"><span>Changes from the family <span class="hint">empty = same as the family</span></span><div id="rp-ovr" class="rp-ovr">Loading…</div></div>
     <div class="form"><span>Show on the report <span class="hint">untick what this model does not have ·
       <a href="help.html#model" target="_blank" rel="noopener">guide ↗</a></span></span><div id="rp-show" class="rp-show">Loading…</div></div>
     <p id="dlg-msg" class="msg"></p>`,
     { ok: m.id ? "Save" : "Add model", onOk: async (f) => {
       const hide = [...document.querySelectorAll("#rp-show input[data-k]")].filter((c) => !c.checked).map((c) => c.dataset.k);
-      const overrides = { ...(m.overrides || {}) };
+      const overrides = rpOvrRead(m.overrides || {});
+      if (typeof overrides === "string") return overrides;
       if (hide.length) overrides.hide = hide; else delete overrides.hide;
       const json = { kind, key: f.key.value.trim(), name: f.name.value.trim(), family_id: Number(f.fam.value), overrides };
       try {
@@ -484,6 +486,7 @@ async function rpModelDialog(m = {}) {
       if (P.counters?.length) groups.push(["cnt", "Counter table", P.counters.map((c) => [rpCntKey(c), c.name])]);
       if (P.errors?.names?.length) groups.push(["err", "Error table (Passed days & total frequency)", P.errors.names.map((nm) => [rpErrKey(nm), nm])]);
       if (P.cooling) groups.push(["cool", "Cooling table (valve side)", [["F", P.cooling.f], ["R", P.cooling.r]].filter(([, a]) => a).map(([sd]) => ["cool:" + sd, sd + " valve"])]);
+      rpOvrFill(P, m.family_id === fid || !m.family_id ? m.overrides || {} : {});
       box.innerHTML = groups.map(([gid, title, rows]) => `<fieldset><legend>${esc(title)}
           <button type="button" class="linkbtn" data-all="${gid}">all</button> · <button type="button" class="linkbtn" data-none="${gid}">none</button></legend>
           ${rows.map(([k, t]) => `<label><input type="checkbox" data-k="${esc(k)}" data-g="${gid}"${hide.has(k) ? "" : " checked"}> ${esc(t)}</label>`).join("")}</fieldset>`).join("")
@@ -501,6 +504,56 @@ async function rpModelDialog(m = {}) {
   const done = await saved;
   $("#dlg").classList.remove("dlg-wide");
   return done;
+}
+/* model overrides as a form: sensor per thermistor series, voltage, and the rest as JSON (hide = the checkboxes) */
+const RP_VOLT = ["vs", "ratio", "peak"];
+function rpOvrSplit(o, P) {                                // -> { sens: {series id: sensor}, volt: {...}, other: {...} }
+  const other = JSON.parse(JSON.stringify(o || {})), sens = {}, volt = {};
+  delete other.hide;
+  for (const [id, so] of Object.entries(other.series || {})) {
+    if (so && so.sensor != null && (P.series || {})[id]?.conv === "therm") { sens[id] = so.sensor; delete so.sensor; }
+    if (so && !Object.keys(so).length) delete other.series[id];
+  }
+  if (other.series && !Object.keys(other.series).length) delete other.series;
+  for (const k of RP_VOLT) if (other.volt && other.volt[k] != null) { volt[k] = other.volt[k]; delete other.volt[k]; }
+  if (other.volt && !Object.keys(other.volt).length) delete other.volt;
+  return { sens, volt, other };
+}
+function rpOvrFill(P, o) {
+  const box = $("#rp-ovr"), { sens, volt, other } = rpOvrSplit(o, P);
+  const th = Object.entries(P.series || {}).filter(([, s]) => s.conv === "therm"), names = Object.keys(P.sensors || {});
+  box.innerHTML = `<fieldset><legend>Thermistor sensor per series</legend><div class="rp-ovr-grid">${th.map(([id, s]) =>
+      `<label>${esc(s.name || id)} <span class="hint">family: ${esc(s.sensor)}</span><select data-sens="${esc(id)}">
+        <option value="">same as family</option>${names.filter((n) => n !== s.sensor).map((n) => `<option${sens[id] === n ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("")
+      || '<span class="muted">No thermistor series.</span>'}</div></fieldset>
+    <fieldset><legend>Voltage (series convert = volt)</legend><div class="rp-ovr-grid">${RP_VOLT.map((k) =>
+      `<label>${{ vs: "Supply vs (V)", ratio: "Divider ratio", peak: "Peak factor" }[k]} <span class="hint">family: ${esc(String(P.volt?.[k] ?? (k === "vs" ? P.vsupply ?? "-" : "-")))}</span>
+        <input data-volt="${k}" inputmode="decimal" value="${esc(volt[k] ?? "")}" placeholder="same as family"></label>`).join("")}</div></fieldset>
+    <fieldset><legend>Other changes (JSON) <span class="hint">advanced: anything else of the family, e.g. {"series": {"id": {"addr": "0x210"}}}</span></legend>
+      <textarea id="rp-ovr-json" rows="3" spellcheck="false">${esc(Object.keys(other).length ? JSON.stringify(other) : "")}</textarea></fieldset>`;
+  box.dataset.ready = "1";
+}
+function rpOvrRead(orig) {                                // overrides without hide, or an error text
+  const box = $("#rp-ovr");
+  if (!box || !box.dataset.ready) { const o = JSON.parse(JSON.stringify(orig)); delete o.hide; return o; }   // form not loaded: keep as it was
+  let o = {};
+  const t = $("#rp-ovr-json").value.trim();
+  if (t) {
+    try { o = JSON.parse(t); } catch { return "Other changes: not valid JSON."; }
+    if (!o || typeof o !== "object" || Array.isArray(o)) return "Other changes: must be one JSON object { … }.";
+    delete o.hide;
+  }
+  for (const el of box.querySelectorAll("select[data-sens]")) if (el.value) {
+    o.series = o.series || {};
+    o.series[el.dataset.sens] = { ...(o.series[el.dataset.sens] || {}), sensor: el.value };
+  }
+  for (const el of box.querySelectorAll("input[data-volt]")) {
+    const v = el.value.trim();
+    if (!v) continue;
+    if (!Number.isFinite(Number(v)) || Number(v) <= 0) return `Voltage ${el.dataset.volt}: must be a number > 0.`;
+    o.volt = { ...(o.volt || {}), [el.dataset.volt]: Number(v) };
+  }
+  return o;
 }
 $("#rp-mod-add").addEventListener("click", async () => { if (await rpModelDialog({ kind: RP.kind })) rpAdminList(); });
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
@@ -520,7 +573,7 @@ $("#rp-fam-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button[data-rppub]");
   if (!b) {                                              // click on a family row = open / close its models
     const tr = ev.target.closest("tr.rp-fam");
-    if (!tr || ev.target.closest("button")) return;
+    if (!tr || ev.target.closest("button, a")) return;
     const id = Number(tr.dataset.fam);
     RP.open.has(id) ? RP.open.delete(id) : RP.open.add(id);
     tr.classList.toggle("open", RP.open.has(id));
