@@ -188,7 +188,8 @@
         </table>
       </div>
       <div id="rpt-admin" hidden>
-        <h3 class="sub" id="rpt-admin-title">Settings</h3>
+        <h3 class="sub fold-h" data-fold="rp-settings"><button type="button" class="fold-btn" aria-expanded="true"><span class="fold-ic">▾</span><span id="rpt-admin-title">Settings</span></button></h3>
+        <div class="fold-body" data-fold-body="rp-settings">
         <p class="muted small-note">Family = EEPROM map + how to decode and draw. Model = number read from the chip (ADC: stock no. 5 digits) → family.
           Edit a family here (or Import a JSON file), then Publish it. Only ADMIN / Extra ADMIN see this part.
           <a href="help.html" target="_blank" rel="noopener">Settings guide (what each field means) ↗</a></p>
@@ -197,15 +198,26 @@
           <button class="btn" id="rp-export" type="button">Export JSON</button>
           <p id="rp-admin-msg" class="msg" role="status"></p>
         </div>
+        <h3 class="sub fold-h" data-fold="rp-reqs"><button type="button" class="fold-btn" aria-expanded="true"><span class="fold-ic">▾</span>Approvals</button> <span class="hint" id="rq-count"></span></h3>
+        <div class="fold-body" data-fold-body="rp-reqs">
+          <p class="muted small-note">Publish a family and every model change wait here until everyone picked approves it. One Reject ends it.</p>
+          <div class="panel table-wrap">
+            <table class="tbl rq-tbl">
+              <thead><tr><th class="hc">Request</th><th class="c">Sent by</th><th class="hc">Approvers</th><th class="c">Status</th><th class="act"></th></tr></thead>
+              <tbody id="rq-rows"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="rp-modhead">
-          <h3 class="sub">Families and their models <span class="hint">tap a family to open its models</span></h3>
+          <h3 class="sub fold-h" data-fold="rp-fams"><button type="button" class="fold-btn" aria-expanded="true"><span class="fold-ic">▾</span>Families and their models</button> <span class="hint">tap a family to open its models</span></h3>
           <button class="btn primary sm" id="rp-mod-add" type="button">+ Add model</button>
         </div>
-        <div class="panel table-wrap">
+        <div class="panel table-wrap fold-body" data-fold-body="rp-fams">
           <table class="tbl rp-famtbl">
             <thead><tr><th class="hc">Family</th><th class="c">Models</th><th class="c">Version</th><th class="c">Draft</th><th class="c">Updated by</th><th class="act"></th></tr></thead>
             <tbody id="rp-fam-rows"></tbody>
           </table>
+        </div>
         </div>
       </div>
     </section>
@@ -241,7 +253,8 @@
       </div>
       <div class="panel fe-bar">
         <button class="btn primary" id="fe-save" type="button" disabled>Save draft</button>
-        <button class="btn" id="fe-publish" type="button">Publish</button>
+        <button class="btn" id="fe-publish" type="button">Publish…</button>
+        <button class="btn" id="fe-lock" type="button" hidden>⏳ Open the waiting request</button>
         <button class="btn danger" id="fe-discard" type="button">Discard draft</button>
         <button class="btn" id="fe-history" type="button">History</button>
         <button class="btn" id="fe-dup" type="button">Duplicate</button>
@@ -285,7 +298,7 @@
     <div class="dlg-btns">
       <!-- OK first = default for Enter key; CSS shows it on the right -->
       <button class="btn primary" id="dlg-ok" value="ok" type="submit">OK</button>
-      <button class="btn ghost" value="cancel" type="submit" formnovalidate>Cancel</button>
+      <button class="btn ghost" id="dlg-cancel" value="cancel" type="submit" formnovalidate>Cancel</button>
     </div>
   </form>
 </dialog>
@@ -295,6 +308,7 @@
 <script src="config.js"></script>
 <script src="assets/app.js"></script>
 <script src="assets/famedit.js"></script>
+<script src="assets/approve.js"></script>
 <script src="assets/report.js"></script>
 </body>
 </html>

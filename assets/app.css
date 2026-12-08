@@ -360,3 +360,30 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-ovr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 12px; }
 .rp-ovr label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--fg); }
 .rp-ovr textarea { font: 13px var(--f-mono); color: var(--head); background: rgba(5,7,11,.6); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; width: 100%; resize: vertical; }
+
+/* folding section headers (settings) */
+.fold-btn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font: inherit; color: inherit; }
+.fold-btn:hover { color: var(--accent); }
+.fold-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 4px; }
+.fold-ic { display: inline-block; width: 1em; text-align: center; font-size: .9em; opacity: .8; }
+
+/* R3 approvals */
+.rq-box { border: 1px solid var(--line-2); border-radius: 12px; padding: 10px 14px 6px; margin: 12px 0 4px; }
+.rq-box legend { padding: 0 6px; color: var(--head); font-weight: 600; }
+.rq-list { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 8px; }
+.rq-list.off { opacity: .45; pointer-events: none; }
+.rq-who { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.rq-who input, .rq-over input { width: auto; }
+.rq-over { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
+.rq-rv { white-space: nowrap; } .rq-rv.approved { color: var(--accent); } .rq-rv.rejected { color: var(--red); } .rq-rv.pending { color: var(--muted); }
+.rq-tbl tr.rq-mine td { background: rgba(255, 194, 75, .08); }
+.rq-tbl tr.rq-sep td { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; padding-top: 14px; }
+.rq-note { border-left: 3px solid var(--cyan); padding: 4px 10px; background: var(--surface-2); border-radius: 0 8px 8px 0; }
+.rq-diff { max-height: 320px; overflow: auto; }
+.rq-diff td { word-break: break-all; }
+.rq-prow { display: flex; gap: 8px; flex-wrap: wrap; } .rq-prow select { width: auto; max-width: 100%; }
+.rq-prev { overflow-x: auto; }
+.rq-act { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.rq-act .form { flex: 1 1 260px; margin: 0; }
+.rq-badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 99px; background: var(--amber); color: #1a1205; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.dlg.dlg-wide.dlg-xwide { width: min(1300px, calc(100vw - 32px)); }

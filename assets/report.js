@@ -481,11 +481,24 @@ $("#rp-import").addEventListener("change", async (ev) => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
+    const nm = (Array.isArray(data.models) ? data.models : []).filter((m) => m.kind === RP.kind).length;
+    if (nm) {                                              // model changes in the file = one request (families go in as drafts)
+      const users = await rqApprovers();
+      let send = null;
+      const p = ask("Import JSON", `<p>Families in the file become drafts (Publish each one after).
+        The file also has <b>${nm}</b> ${esc(RP_KIND_NAME[RP.kind])} model(s): the ones that differ from the web go in one request.</p>
+        ${rqFields(users, "the model changes")}<p id="dlg-msg" class="msg"></p>`, { ok: "Import", onOk: (f) => { const s2 = rqRead(f); if (typeof s2 === "string") return s2; send = s2; return ""; } });
+      $("#dlg").classList.add("dlg-wide"); rqWire();
+      const go = await p; $("#dlg").classList.remove("dlg-wide");
+      if (!go) return;
+      Object.assign(data, send);
+    }
     const r = await api("/api/rp/import?kind=" + RP.kind, { method: "POST", json: data });
-    msg($("#rp-admin-msg"), `Imported: ${r.families_new} new family, ${r.families_draft} family draft(s) updated, ${r.models} model(s)` +
+    msg($("#rp-admin-msg"), `Imported: ${r.families_new} new family, ${r.families_draft} family draft(s) updated, ` +
+      (r.models ? `${r.models} model change(s) ${r.applied ? "applied (override)" : "sent for approval"}` : "no model changes") + (r.same ? ` (${r.same} unchanged)` : "") +
       (r.skipped.length ? `, skipped: ${r.skipped.join(", ")}` : "") + (r.other_kind ? `, ${r.other_kind} entries of another kind ignored` : "") +
       ". Publish the families below.", r.skipped.length || r.other_kind ? "warn" : "ok");
-    rpAdminList();
+    RQ.approvers = null; loadRpt();
   } catch (e) { msg($("#rp-admin-msg"), e instanceof SyntaxError ? "Not a JSON file." : errText(e), "err"); }
 });
 $("#rp-export").addEventListener("click", async () => {
@@ -512,13 +525,15 @@ async function rpAdminList() {
       <td class="c">${mods.length}</td>
       <td class="c">${f.version ? rpFamVer(f) : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
       <td class="c small">${esc(f.updated_by_name || "-")}</td>
-      <td class="act"><a class="btn sm" href="#family-${f.id}">Edit</a>${f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish</button>` : ""}</td></tr>
+      <td class="act"><a class="btn sm" href="#family-${f.id}">Edit</a>${rqFamWaiting(f.id) ? `<button class="btn sm" data-rqopen="${rqFamWaiting(f.id).id}" type="button" title="Publish is waiting for approval: the draft is locked">⏳ Waiting</button>`
+        : f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish…</button>` : ""}</td></tr>
     <tr class="rp-sub" ${open ? "" : "hidden"}><td colspan="6"><table class="rp-mtbl">
       <thead><tr><th>Model key</th><th>Name</th><th>Hidden on report</th><th>Updated by</th><th></th></tr></thead>
       <tbody>${mods.map((m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td>
         <td class="small">${hidN(m) ? hidN(m) + " item" + (hidN(m) > 1 ? "s" : "") : "-"}${(m.overrides || {}).series || (m.overrides || {}).volt ? ' <span class="pill violet" title="' + esc(JSON.stringify({ series: m.overrides.series, volt: m.overrides.volt })) + '">+ sensor / volt</span>' : ""}</td>
         <td class="small">${esc(m.user_name || "-")}</td>
-        <td class="act"><button class="btn sm" data-rpmed="${m.id}" type="button">Edit</button><button class="btn sm danger" data-rpmdel="${m.id}" type="button">Delete</button></td></tr>`).join("")
+        <td class="act">${rqModelWaiting(m) ? `<button class="btn sm" data-rqopen="${rqModelWaiting(m).id}" type="button" title="A change of this model is waiting for approval">⏳ Waiting</button>`
+          : `<button class="btn sm" data-rpmed="${m.id}" type="button">Edit</button><button class="btn sm danger" data-rpmdel="${m.id}" type="button">Delete…</button>`}</td></tr>`).join("")
         || `<tr><td colspan="5" class="empty">No models in ${esc(f.name)} yet.</td></tr>`}
       <tr><td colspan="5"><button class="btn sm" data-rpmadd="${f.id}" type="button">+ Add model to ${esc(f.name)}</button></td></tr></tbody></table></td></tr>`;
   }).join("") : `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} settings yet. Import a JSON file.</td></tr>`;
@@ -533,6 +548,8 @@ async function rpModelDialog(m = {}) {
   if (!fams.length) { toast(`No ${name} family yet. Import a JSON file in ${name} settings first.`, true); return false; }
   const adc = kind === "adc";
   const keyHelp = adc ? "5 digits = first 5 of the main stock no. read from the chip (e.g. 61531)" : "EEPROM drawing no. read from the chip (e.g. HH0009122B)";
+  let users;
+  try { users = await rqApprovers(); } catch (e) { toast(errText(e), true); return false; }
   const saved = ask(m.id ? `Edit ${name} model` : `Add ${name} model`, `
     <label class="form">Model key <span class="hint">${keyHelp}</span>
       <input name="key" required value="${esc(m.key || "")}" ${adc ? 'inputmode="numeric" pattern="\\d{5}" maxlength="5"' : 'maxlength="20" pattern="[A-Za-z0-9]{4,20}"'} autocomplete="off"></label>
@@ -543,20 +560,23 @@ async function rpModelDialog(m = {}) {
     <div class="form"><span>Changes from the family <span class="hint">empty = same as the family</span></span><div id="rp-ovr" class="rp-ovr">Loading…</div></div>
     <div class="form"><span>Show on the report <span class="hint">untick what this model does not have ·
       <a href="help.html#model" target="_blank" rel="noopener">guide ↗</a></span></span><div id="rp-show" class="rp-show">Loading…</div></div>
+    ${rqFields(users, "this model change")}
     <p id="dlg-msg" class="msg"></p>`,
-    { ok: m.id ? "Save" : "Add model", onOk: async (f) => {
+    { ok: "Send", onOk: async (f) => {
       const hide = [...document.querySelectorAll("#rp-show input[data-k]")].filter((c) => !c.checked).map((c) => c.dataset.k);
       const overrides = rpOvrRead(m.overrides || {});
       if (typeof overrides === "string") return overrides;
       if (hide.length) overrides.hide = hide; else delete overrides.hide;
-      const json = { kind, key: f.key.value.trim(), name: f.name.value.trim(), family_id: Number(f.fam.value), overrides };
+      const send = rqRead(f);
+      if (typeof send === "string") return send;
+      const json = { kind, key: f.key.value.trim(), name: f.name.value.trim(), family_id: Number(f.fam.value), overrides, ...send };
       try {
-        await api("/api/rp/models" + (m.id ? "/" + m.id : ""), { method: m.id ? "PUT" : "POST", json });
-        toast((m.id ? "Saved " : "Added ") + json.key + " · " + json.name);
+        const r = await api("/api/rp/models" + (m.id ? "/" + m.id : ""), { method: m.id ? "PUT" : "POST", json });
+        rqDone(r, (m.id ? "Edit " : "Add ") + json.key);
         return "";
       } catch (e) { return errText(e); }
     } });
-  $("#dlg").classList.add("dlg-wide");
+  $("#dlg").classList.add("dlg-wide"); rqWire();
   const fill = async () => {                             // checkbox per graph item of the chosen family (ticked = shown)
     const box = $("#rp-show"), fid = Number($("#dlg-form").fam.value);
     try {
@@ -644,19 +664,29 @@ function rpOvrRead(orig) {                                // overrides without h
   }
   return o;
 }
-$("#rp-mod-add").addEventListener("click", async () => { if (await rpModelDialog({ kind: RP.kind })) rpAdminList(); });
+$("#rp-mod-add").addEventListener("click", async () => { if (await rpModelDialog({ kind: RP.kind })) loadRpt(); });
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
+  const w = ev.target.closest("button[data-rqopen]");
+  if (w) return rqOpen(Number(w.dataset.rqopen));
   const b = ev.target.closest("button[data-rpmed], button[data-rpmdel], button[data-rpmadd]");
   if (!b) return;
-  if (b.dataset.rpmadd) { if (await rpModelDialog({ kind: RP.kind, family_id: Number(b.dataset.rpmadd) })) rpAdminList(); return; }
+  if (b.dataset.rpmadd) { if (await rpModelDialog({ kind: RP.kind, family_id: Number(b.dataset.rpmadd) })) loadRpt(); return; }
   const m = RP.models.find((x) => String(x.id) === (b.dataset.rpmed || b.dataset.rpmdel));
   if (!m) return;
-  if (b.dataset.rpmed) { if (await rpModelDialog(m)) rpAdminList(); return; }
-  const yes = await ask("Delete model?", `<p><span class="mono">${esc(m.key)}</span> · ${esc(m.name)}</p>
-    <p class="muted">Reports of this key show "Unknown model" again. Files stay.</p>`, { ok: "Delete", danger: true });
-  if (!yes) return;
-  try { await api("/api/rp/models/" + m.id, { method: "DELETE" }); toast("Deleted " + m.key); rpAdminList(); }
-  catch (e) { toast(errText(e), true); }
+  if (b.dataset.rpmed) { if (await rpModelDialog(m)) loadRpt(); return; }
+  let users;
+  try { users = await rqApprovers(); } catch (e) { return toast(errText(e), true); }
+  const p = ask("Delete model?", `<p><span class="mono">${esc(m.key)}</span> · ${esc(m.name)}</p>
+    <p class="muted">Once approved, reports of this key show "Unknown model" again. Files stay.</p>
+    ${rqFields(users, "deleting it")}<p id="dlg-msg" class="msg"></p>`, { ok: "Send", danger: true, onOk: async (f) => {
+      const send = rqRead(f);
+      if (typeof send === "string") return send;
+      try { rqDone(await api("/api/rp/models/" + m.id, { method: "DELETE", json: send }), "Delete " + m.key); return ""; }
+      catch (e) { return errText(e); }
+    } });
+  $("#dlg").classList.add("dlg-wide"); rqWire();
+  const yes = await p; $("#dlg").classList.remove("dlg-wide");
+  if (yes) loadRpt();
 });
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button[data-rppub]");
@@ -669,7 +699,8 @@ $("#rp-fam-rows").addEventListener("click", async (ev) => {
     tr.nextElementSibling.hidden = !RP.open.has(id);
     return;
   }
-  try { const r = await api(`/api/rp/families/${b.dataset.rppub}/publish`, { method: "POST" }); toast("Published v" + r.version + ".0"); rpAdminList(); }
+  const f = RP.families.find((x) => String(x.id) === b.dataset.rppub);
+  try { if (f && await rqPublish(f, RP.models.filter((m) => m.family_id === f.id).length)) loadRpt(); }
   catch (e) { toast(errText(e), true); }
 });
 
@@ -716,7 +747,8 @@ async function loadRpt() {
         ? `<button class="btn sm" data-rdl="${f.id}" type="button">Download .bin</button><button class="btn sm danger" data-rdel="${f.id}" type="button">Delete</button>` : ""}</td>
     </tr>`).join("")
     : `<tr><td colspan="7" class="empty">No ${name} data in this zone yet.</td></tr>`;
-  if (canManage()) rpAdminList().catch(() => {});
+  if (canManage()) rqLoad().then(rpAdminList).catch((e) => toast(errText(e), true));
+  rqBadges();
 }
 $("#rpt-zones").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-zone]");

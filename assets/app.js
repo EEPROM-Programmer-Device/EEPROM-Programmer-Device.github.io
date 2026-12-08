@@ -52,6 +52,23 @@ let view = "";
 let timer = 0;
 let devices = [];
 
+// ---------- folding sections: <h3 class="fold-h" data-fold="key"><button class="fold-btn"> + <div class="fold-body" data-fold-body="key">
+// state kept per browser (localStorage "epd_fold"), all open by default
+const FOLD = (() => { try { return JSON.parse(localStorage.getItem("epd_fold") || "{}"); } catch { return {}; } })();
+function foldApply(key) {
+  const shut = !!FOLD[key];
+  document.querySelectorAll(`[data-fold-body="${key}"]`).forEach((el) => { el.hidden = shut; });
+  document.querySelectorAll(`[data-fold="${key}"] .fold-btn`).forEach((b) => { b.setAttribute("aria-expanded", String(!shut)); b.querySelector(".fold-ic").textContent = shut ? "▸" : "▾"; });
+}
+document.querySelectorAll("[data-fold]").forEach((h) => foldApply(h.dataset.fold));
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".fold-btn"); if (!b) return;
+  const key = b.closest("[data-fold]").dataset.fold;
+  FOLD[key] = !FOLD[key]; if (!FOLD[key]) delete FOLD[key];
+  try { localStorage.setItem("epd_fold", JSON.stringify(FOLD)); } catch { /* private mode: still works for this visit */ }
+  foldApply(key);
+});
+
 // ---------- API ----------
 class ApiError extends Error { constructor(status, code) { super(code); this.status = status; this.code = code; } }
 
@@ -96,6 +113,14 @@ const ERR = {
   changed: "Someone else saved this in the meantime. Open it again.",
   no_preset: "This file has no preset yet. Open it in Edit, pick the preset and save it first.",
   not_found: "File not found (deleted?).",
+  locked: "A Publish request of this family is waiting for approval: the draft is locked. Cancel the request to change it.",
+  model_locked: "A change of this model is already waiting for approval.",
+  bad_approvers: "Pick 1–5 other ADMIN / Extra ADMIN to approve.",
+  need_reason: "Write a reason first.",
+  super_only: "Only the Extra ADMIN can do this.",
+  not_reviewer: "You are not one of the approvers of this request.",
+  not_pending: "This request is already finished.",
+  no_change: "Nothing changed.",
 };
 const errText = (e) => ERR[e.code] || (e.code ? "Error: " + e.code : String(e));
 
@@ -166,13 +191,14 @@ const when = (ts) => new Date(ts * 1000).toLocaleString("en-GB", { day: "2-digit
 const size = (n) => (n >= 1024 ? (n / 1024).toFixed(n % 1024 ? 1 : 0) + " KB" : n + " B");
 
 /* dialog: resolves true (OK) / false. bodyHtml may hold inputs; onOk(form) can return an error text to keep it open */
-function ask(title, bodyHtml, { ok = "OK", danger = false, onOk } = {}) {
+function ask(title, bodyHtml, { ok = "OK", danger = false, onOk, cancel = true } = {}) {
   const dlg = $("#dlg");
   $("#dlg-title").textContent = title;
   $("#dlg-body").innerHTML = bodyHtml;
   const okBtn = $("#dlg-ok");
   okBtn.textContent = ok;
   okBtn.className = "btn " + (danger ? "danger fill" : "primary");
+  $("#dlg-cancel").hidden = !cancel;
   return new Promise((resolve) => {
     const form = $("#dlg-form");
     const submit = async (ev) => {
@@ -308,6 +334,7 @@ async function refresh() {
     else if (view === "files") await loadFiles();
     else if (view === "admin") await loadUsers();
     else if (view === "rpt") await loadRpt();
+    if (view !== "rpt" && typeof rqBadges === "function") rqBadges();      // R3: approvals waiting for me (loadRpt does it itself)
   } catch (e) { if (e.code !== "login") toast(errText(e), true); }
 }
 

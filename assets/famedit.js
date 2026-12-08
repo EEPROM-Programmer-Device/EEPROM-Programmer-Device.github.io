@@ -69,7 +69,8 @@ async function openFamily(id) {
     await rpLoadLists(true);
     const fam = (await api("/api/rp/families/" + id)).family;
     const pub = fam.profile && Object.keys(fam.profile).length ? fam.profile : null;
-    FE = { id, fam, P: feClone(fam.draft || pub || {}), name: fam.name, base: fam.updated_at, dirty: false,
+    const lf = (RP.families || []).find((x) => x.id === id);
+    FE = { id, fam, P: feClone(fam.draft || pub || {}), name: fam.name, base: fam.updated_at, dirty: false, lock: lf ? lf.pending_req || 0 : 0,
       tab: FE.id === id ? FE.tab : "general", gi: FE.id === id ? FE.gi || 0 : 0, files: null, bytes: {}, check: { E: [], W: [] } };
     RP.kind = fam.kind; setTab(fam.kind);
     $("#fe-back").href = "#" + fam.kind; $("#fe-back").textContent = "← " + RP_KIND_NAME[fam.kind] + " settings";
@@ -81,16 +82,18 @@ async function openFamily(id) {
 function feState() {
   const f = FE.fam, s = [];
   s.push(f.version ? `Published v${f.version}.${f.minor || 0}` : "Never published (reports use the draft)");
+  if (FE.lock) s.push(`🔒 Publish request #${FE.lock} is waiting for approval: the draft is locked (Cancel the request to edit)`);
   if (FE.dirty) s.push("unsaved changes");
   else if (f.draft) s.push(`draft saved${f.updated_by_name ? " by " + f.updated_by_name : ""}, ${ago(FE.base)}`);
   else s.push("no draft (editing a copy of the published version)");
   $("#fe-title").textContent = FE.name + " · family";
   $("#fe-state").textContent = s.join(" · ");
   $("#fe-state").className = "muted small-note" + (FE.dirty ? " fe-dirty" : "");
-  $("#fe-save").disabled = !FE.dirty;
-  $("#fe-discard").disabled = !FE.dirty && !f.draft;
-  $("#fe-publish").disabled = (!FE.dirty && !f.draft) || FE.check.E.length > 0;
-  $("#fe-publish").title = FE.check.E.length ? "Fix the errors first" : !FE.dirty && !f.draft ? "Nothing to publish: no draft" : "";
+  $("#fe-save").disabled = !FE.dirty || !!FE.lock;
+  $("#fe-discard").disabled = (!FE.dirty && !f.draft) || !!FE.lock;
+  $("#fe-publish").disabled = (!FE.dirty && !f.draft) || FE.check.E.length > 0 || !!FE.lock;
+  $("#fe-publish").title = FE.lock ? "Waiting for approval" : FE.check.E.length ? "Fix the errors first" : !FE.dirty && !f.draft ? "Nothing to publish: no draft" : "";
+  $("#fe-lock").hidden = !FE.lock;
 }
 function feTabs() {
   $("#fe-tabs").innerHTML = FE_TABS.map(([k, t]) => `<button type="button" role="tab" data-ft="${k}" class="${k === FE.tab ? "on" : ""}">${t}
@@ -514,14 +517,9 @@ $("#fe-publish").addEventListener("click", async () => {
   feCheckShow();
   if (FE.check.E.length) return toast("Fix the errors first", true);
   const n = (RP.models || []).filter((m) => m.family_id === FE.id).length;
-  if (!(await ask("Publish family?", `<p><b>${esc(FE.name)}</b> becomes <b>v${(FE.fam.version || 0) + 1}.0</b>.</p>
-    <p class="muted">Every report of its ${n} model(s) uses it from now on (also files read before).${FE.check.W.length ? ` ${FE.check.W.length} warning(s) remain.` : ""}</p>`, { ok: "Publish" }))) return;
-  if (FE.dirty && !(await feSave())) return;
-  try {
-    const r = await api(`/api/rp/families/${FE.id}/publish`, { method: "POST" });
-    toast(`Published v${r.version}.0`); RP.prof = {};
-    openFamily(FE.id);
-  } catch (e) { toast(errText(e), true); }
+  if (FE.dirty && !(await feSave())) return;              // the request takes the saved draft
+  try { if (await rqPublish({ ...FE.fam, id: FE.id, name: FE.name }, n, FE.check.W.length)) { await rpLoadLists(true); openFamily(FE.id); } }
+  catch (e) { toast(errText(e), true); }
 });
 $("#fe-discard").addEventListener("click", async () => {
   if (!(await ask("Discard draft?", `<p>${FE.fam.draft ? "The saved draft and your unsaved changes are" : "Your unsaved changes are"} thrown away.</p>
@@ -537,10 +535,12 @@ $("#fe-history").addEventListener("click", async () => {
   try { vs = (await api(`/api/rp/families/${FE.id}/versions`)).versions; } catch (e) { return toast(errText(e), true); }
   const p = ask("Published versions", vs.length ? `<p class="muted">Load an old version as the draft, check it, then Publish it again (it gets a new number).
       ${FE.dirty || FE.fam.draft ? "<b>It replaces the current draft" + (FE.dirty ? " and your unsaved changes" : "") + ".</b>" : ""}</p>
-    <div class="table-wrap"><table class="tbl"><thead><tr><th>Version</th><th>Published</th><th>By</th><th class="c">Size</th><th></th></tr></thead>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>Version</th><th>Published</th><th>By</th><th>Approved by</th><th class="c">Size</th><th></th></tr></thead>
     <tbody>${vs.map((v) => `<tr><td class="mono">v${v.version}.0${v.version === FE.fam.version ? ' <span class="pill green">live</span>' : ""}</td>
-      <td class="small">${esc(when(v.created_at))}</td><td class="small">${esc(v.user_name || "-")}</td><td class="c small">${size(v.size)}</td>
-      <td class="act"><button type="button" class="btn sm" data-rev="${v.version}">Load as draft</button></td></tr>`).join("")}</tbody></table></div>`
+      <td class="small">${esc(when(v.created_at))}</td><td class="small">${esc(v.user_name || "-")}${v.note ? `<div class="muted">${esc(v.note)}</div>` : ""}</td>
+      <td class="small">${v.override ? `<span class="pill violet">override</span> ${esc(v.override_by || "")}<div class="muted">${esc(v.reason || "")}</div>` : v.request_id ? esc(v.approved_by || "-") : '<span class="muted">before approvals</span>'}</td>
+      <td class="c small">${size(v.size)}</td>
+      <td class="act">${FE.lock ? "" : `<button type="button" class="btn sm" data-rev="${v.version}">Load as draft</button>`}</td></tr>`).join("")}</tbody></table></div>`
     : '<p class="muted">Never published yet.</p>', { ok: "Close" });
   const onRev = async (ev) => {
     const b = ev.target.closest("button[data-rev]");

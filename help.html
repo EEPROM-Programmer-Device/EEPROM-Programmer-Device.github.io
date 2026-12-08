@@ -43,7 +43,7 @@
   <nav class="toc" aria-label="Contents">
     <a href="#idea">หลักการ</a><a href="#steps">ขั้นตอน</a><a href="#model">เพิ่ม / แก้รุ่น</a><a href="#hide">ช่อง Show on the report</a>
     <a href="#bundle">ไฟล์ JSON</a><a href="#family">ตระกูล (profile)</a><a href="#series">series</a><a href="#graphs">graphs</a>
-    <a href="#tables">ตาราง</a><a href="#overrides">overrides ของรุ่น</a><a href="#check">เช็คก่อน Publish</a><a href="#editor">หน้าแก้ตระกูล</a>
+    <a href="#tables">ตาราง</a><a href="#overrides">overrides ของรุ่น</a><a href="#check">เช็คก่อน Publish</a><a href="#editor">หน้าแก้ตระกูล</a><a href="#approve">การอนุมัติ</a>
   </nav>
 
   <h2 id="idea">1. หลักการ: ตระกูล (Family) กับ รุ่น (Model)</h2>
@@ -248,7 +248,7 @@
   <div class="tblwrap"><table>
     <tr><th>ปุ่ม</th><th>ทำอะไร</th></tr>
     <tr><td>Save draft</td><td>บันทึกร่าง · ถ้ามีคนอื่นบันทึกไปก่อนหลังจากที่เปิดหน้า จะถามก่อน (Save anyway = ทับของเขา)</td></tr>
-    <tr><td>Publish</td><td>ร่าง → ใช้จริง เลขเวอร์ชัน major +1 · <b>กดไม่ได้ถ้ามี error</b> (กล่องเช็คด้านบน แดง = error, ส้ม = เตือน กดชื่อแท็บในกล่องเพื่อไปแก้)</td></tr>
+    <tr><td>Publish…</td><td>ส่งคำขออนุมัติ (ดูหัวข้อ 13) อนุมัติครบแล้วร่าง → ใช้จริง เลขเวอร์ชัน major +1 · <b>กดไม่ได้ถ้ามี error</b> (กล่องเช็คด้านบน แดง = error, ส้ม = เตือน กดชื่อแท็บในกล่องเพื่อไปแก้)</td></tr>
     <tr><td>Discard draft</td><td>ทิ้งร่าง + สิ่งที่ยังไม่บันทึก กลับไปฉบับที่ Publish</td></tr>
     <tr><td>History</td><td>รายการเวอร์ชันที่เคย Publish → <b>Load as draft</b> แล้ว Publish ซ้ำเพื่อย้อนกลับ (ได้เลขใหม่)</td></tr>
     <tr><td>Duplicate</td><td>สร้างตระกูลใหม่จากร่างนี้ (ตระกูลเดิมไม่เปลี่ยน)</td></tr>
@@ -257,6 +257,19 @@
   <p><b>สิ่งที่เช็คให้</b>: address อยู่ในขนาด EEPROM, เซนเซอร์ / series / ตาราง lookup ที่อ้างถึงมีจริง, สี #RRGGBB, แกน Y, ค่าที่แต่ละชนิดรายการต้องมี,
     และ<b>รุ่นในตระกูล</b>ที่ซ่อนหรือเปลี่ยนรายการที่ไม่มีแล้ว (เตือน: ต้องเปิด Edit model ติ๊กใหม่)</p>
   <div class="note warn">ลบ / ย้ายกราฟ = เลขกราฟ (g0, g1 …) ของกราฟถัดไปเลื่อน · เปลี่ยนชื่อ series / ตัวนับ / error = ค่า hide ของรุ่นที่ใช้ชื่อเดิมไม่ตรงแล้ว · เช็คกล่องเตือนก่อน Publish</div>
+  <h2 id="approve">13. การอนุมัติ (Approvals)</h2>
+  <p><b>Publish ตระกูล</b> และ<b>ทุกการเปลี่ยนรุ่น</b> (เพิ่ม / แก้ / ลบ / ซ่อนรายการ / Import ที่มีรุ่นเปลี่ยน) ไม่มีผลทันที แต่เป็น<b>คำขอ</b>ที่ต้องมีคนอื่นตรวจ</p>
+  <div class="tblwrap"><table>
+    <tr><th>เรื่อง</th><th>กติกา</th></tr>
+    <tr><td>ผู้อนุมัติ</td><td>เลือก 1–5 คน เฉพาะ ADMIN / Extra ADMIN · เลือกตัวเองไม่ได้</td></tr>
+    <tr><td>ผ่านเมื่อ</td><td>ทุกคนที่เลือกกด <b>Approve</b> ครบ → ใช้จริงทันที · มีคนกด <b>Reject</b> คนเดียว = คำขอตก (ต้องใส่เหตุผล ผู้ส่งเห็น)</td></tr>
+    <tr><td>ระหว่างรอ</td><td>ร่างของตระกูลนั้น<b>ถูกล็อก</b> (Save / Discard / Load as draft ไม่ได้) · รุ่นที่อยู่ในคำขอแก้ / ลบซ้ำไม่ได้ · ผู้ส่งกด <b>Cancel request</b> เพื่อปลดล็อกแล้วแก้ใหม่</td></tr>
+    <tr><td>Import JSON</td><td>ตระกูลเข้าเป็นร่าง (Publish ทีหลัง) · รุ่นที่เปลี่ยนรวมเป็น<b>คำขอเดียว</b> (รุ่นที่เหมือนเดิมไม่นับ)</td></tr>
+    <tr><td>Extra ADMIN</td><td>ติ๊ก <b>Publish now (override)</b> ตอนส่ง หรือกดในคำขอที่รออยู่ · ต้องใส่เหตุผล · ประวัติขึ้นป้าย override</td></tr>
+  </table></div>
+  <p><b>ตรวจคำขอ</b>: แท็บ ADC / PWRs มีตัวเลขบอกจำนวนคำขอที่รอเรา → ส่วน settings → <b>Approvals</b> → <b>Review</b>
+    หน้าต่างแสดงสิ่งที่เปลี่ยน (ก่อน / หลัง) และ Preview รายงานด้วยร่างที่ขอ (เลือกไฟล์ + รุ่นได้) · ไม่มีอีเมลแจ้ง</p>
+  <p><b>History</b> ของตระกูลบอกว่าเวอร์ชันไหนใครอนุมัติ หรือ override พร้อมเหตุผล</p>
 </main>
 </body>
 </html>
