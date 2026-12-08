@@ -6,7 +6,7 @@
    (report.js starts the app), so nothing here touches report.js while loading. */
 
 let FE = { id: 0 };
-const FE_CONV = ["therm", "bit", "nibble", "table", "volt"];
+const FE_CONV = ["therm", "bit", "nibble", "field", "lin", "table", "volt"];
 const FE_TYPES = ["line", "step", "mark", "markv", "point", "levelmap", "vacline"];
 const FE_SYMS = ["", "x", "plus", "circle", "square", "triangle", "diamond", "star", "dash"];
 const FE_TABS = [["general", "General"], ["sensors", "Sensors"], ["series", "Series"], ["graphs", "Graphs"], ["tables", "Tables"], ["json", "JSON"]];
@@ -29,6 +29,7 @@ function feIn(p, t = "text", { ph = "", w = "", opts = null, dis = false, title 
   const v = feGet(p), at = `data-p="${fePath(p)}" data-t="${t}"${dis ? " disabled" : ""}${title ? ` title="${esc(title)}"` : ""}`;
   const st = w ? ` style="width:${w}"` : "";
   if (t === "bool") return `<input type="checkbox" ${at}${v ? " checked" : ""}>`;
+  if (t === "on") return `<input type="checkbox" ${at}${v !== false ? " checked" : ""}>`;   // default on: unticked = false
   if (t === "sel") return `<select ${at}${st}>${opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o];
     return `<option value="${esc(val)}"${String(v ?? "") === String(val) ? " selected" : ""}>${esc(lab)}</option>`; }).join("")}</select>`;
   if (t === "color") return `<span class="fe-color"><input type="color" ${at} value="${/^#[0-9a-f]{6}$/i.test(v || "") ? v.toLowerCase() : "#000000"}">
@@ -42,6 +43,7 @@ function feRead(el) {
   const t = el.dataset.t, v = el.value.trim();
   switch (t) {
     case "bool": return el.checked ? true : undefined;
+    case "on": return el.checked ? undefined : false;
     case "num": return v === "" ? undefined : Number.isFinite(Number(v)) ? Number(v) : v;   // a bad number stays text: the check shows it
     case "hex": return v === "" ? undefined : /^0x[0-9a-f]+$/i.test(v) ? "0x" + v.slice(2).toUpperCase() : /^[0-9a-f]+$/i.test(v) ? "0x" + v.toUpperCase() : v;
     case "sel": return v === "" ? undefined : el.dataset.num ? Number(v) : v;
@@ -105,6 +107,11 @@ function feDraw() {
       ${feField("EEPROM size", feIn(["size"], "num", { ph: "4096" }), "bytes")}
       ${feField("Thermistor supply", feIn(["vsupply"], "num", { ph: "5" }), "V")}
     </div>
+    ${FE.fam.kind === "pwrs" ? `<h4 class="fe-h">Identify the model <span class="hint">drawing no. beside the checksum; a file of this size whose checksum is right here is read as this family's</span></h4><div class="fe-grid">
+      ${feField("Checksum at", feIn(["ident", "sum"], "hex", { ph: "0x3FE" }), "2 bytes")}
+      ${feField("Drawing no. at", feIn(["ident", "dwg"], "hex", { ph: "0x3FA" }), "3 bytes")}
+      ${feField("Group at", feIn(["ident", "grp"], "hex", { ph: "0x3FD" }), "1 byte")}
+    </div>` : ""}
     <h4 class="fe-h">Log (graphs)</h4><div class="fe-grid">
       ${feField("Points", feIn(["log", "points"], "num", { ph: "252" }), "per series")}
       ${feField("Number of data at", feIn(["log", "count"], "hex", { ph: "0xF54" }), "1 byte")}
@@ -132,18 +139,20 @@ function feDraw() {
     b.innerHTML = `<p class="muted small-note">One series = one block of log bytes (${P.log?.points || "?"} bytes from the address). Renaming an ID also renames it in Graphs
       (models that hide it by the old ID need to be ticked again).</p>
     <div class="table-wrap"><table class="tbl fe-tbl"><thead><tr><th>ID</th><th>Name</th><th class="c">Address</th><th class="c">Convert</th><th class="c">Sensor</th>
-      <th class="c">Bit</th><th class="c">High<br>nibble</th><th class="c">×</th><th class="c">Table</th><th class="c">In<br>graphs</th><th></th></tr></thead>
+      <th class="c">Bit</th><th class="c">Len</th><th class="c">High<br>nibble</th><th class="c">×</th><th class="c">+</th><th class="c">Table</th><th class="c">In<br>graphs</th><th></th></tr></thead>
     <tbody>${ser.map((k) => { const s = P.series[k], c = s.conv;
       return `<tr>${feTd(`<input class="mono" value="${esc(k)}" data-ren="${fePath(["series"])}" data-old="${esc(k)}" style="width:12ch">`)}
-        ${feTd(feIn(["series", k, "name"], "text", { w: "20ch" }))}${feTd(feIn(["series", k, "addr"], "hex", { w: "8ch" }), "c")}
+        ${feTd(feIn(["series", k, "name"], "text"), "fe-grow")}${feTd(feIn(["series", k, "addr"], "hex", { w: "8ch" }), "c")}
         ${feTd(feIn(["series", k, "conv"], "sel", { opts: FE_CONV }).replace("<select", '<select data-redraw="1"'), "c")}
         ${feTd(feIn(["series", k, "sensor"], "sel", { opts: [["", "-"], ...sens], dis: c !== "therm" }), "c")}
-        ${feTd(feIn(["series", k, "bit"], "num", { w: "4ch", dis: c !== "bit" }), "c")}
+        ${feTd(feIn(["series", k, "bit"], "num", { w: "4ch", dis: c !== "bit" && c !== "field", title: "bit position (0 = lowest)" }), "c")}
+        ${feTd(feIn(["series", k, "len"], "num", { w: "4ch", dis: c !== "field", ph: "1", title: "number of bits" }), "c")}
         ${feTd(feIn(["series", k, "hi"], "bool", { dis: c !== "nibble" }), "c")}
-        ${feTd(feIn(["series", k, "mul"], "num", { w: "5ch", dis: c !== "nibble" }), "c")}
+        ${feTd(feIn(["series", k, "mul"], "num", { w: "6ch", dis: !["nibble", "field", "lin"].includes(c) }), "c")}
+        ${feTd(feIn(["series", k, "add"], "num", { w: "6ch", dis: c !== "field" && c !== "lin", ph: "0" }), "c")}
         ${feTd(feIn(["series", k, "table"], "sel", { opts: [["", "-"], ...Object.keys(P.tables || {})], dis: c !== "table" }), "c")}
         ${feTd(inG(k) || '<span class="muted">-</span>', "c small")}${feTd(feDel(["series"], k), "act")}</tr>`; }).join("")
-      || '<tr><td colspan="11" class="empty">No series.</td></tr>'}</tbody></table></div>
+      || '<tr><td colspan="13" class="empty">No series.</td></tr>'}</tbody></table></div>
     ${feAct("add", ["series"], "+ Series")}`;
   } else if (FE.tab === "graphs") feDrawGraphs(b, ser);
   else if (FE.tab === "tables") feDrawTables(b);
@@ -167,14 +176,15 @@ function feDrawGraphs(b, ser) {
       ${feField("Title", feIn([...gp, "title"], "text"))}
       ${feField("Y min", feIn([...gp, "y", 0], "num"))}${feField("Y max", feIn([...gp, "y", 1], "num"))}
       ${feField("Y step", feIn([...gp, "yStep"], "num"))}${feField("Unit", feIn([...gp, "unit"], "text", { ph: "°C" }))}
+      ${feField("Y axis label", feIn([...gp, "yLabel"], "text", { ph: "Temperature (°C)" }))}
       <div class="fe-f fe-gbtn">${gi ? feAct("gleft", [gi], "← Move") : ""}${gi < G.length - 1 ? feAct("gright", [gi], "Move →") : ""}${feAct("delg", [gi], "Delete graph", "danger")}</div>
     </div>
     <h4 class="fe-h">Level lines <span class="hint">fixed horizontal lines with a label at the right</span></h4>
-    <div class="table-wrap"><table class="tbl fe-tbl"><thead><tr><th></th><th>Label</th><th class="c">y</th><th class="c">Color</th><th class="c">Dashed</th><th></th></tr></thead>
-    <tbody>${lv.map((l, i) => `<tr>${feTd(feMove([...gp, "levels"], i, lv.length), "fe-mvc")}${feTd(feIn([...gp, "levels", i, "label"], "text", { w: "20ch" }))}
+    <div class="table-wrap"><table class="tbl fe-tbl"><thead><tr><th></th><th>Label</th><th class="c">y</th><th class="c">Color</th><th class="c">Dashed</th><th class="c" title="untick = label only, no line">Line</th><th></th></tr></thead>
+    <tbody>${lv.map((l, i) => `<tr>${feTd(feMove([...gp, "levels"], i, lv.length), "fe-mvc")}${feTd(feIn([...gp, "levels", i, "label"], "text"), "fe-grow")}
       ${feTd(feIn([...gp, "levels", i, "y"], "num", { w: "7ch" }), "c")}${feTd(feIn([...gp, "levels", i, "color"], "color"), "c")}
-      ${feTd(feIn([...gp, "levels", i, "dash"], "bool"), "c")}${feTd(feDel([...gp, "levels"], i), "act")}</tr>`).join("")
-      || '<tr><td colspan="6" class="empty">No level lines.</td></tr>'}</tbody></table></div>
+      ${feTd(feIn([...gp, "levels", i, "dash"], "bool"), "c")}${feTd(feIn([...gp, "levels", i, "line"], "on"), "c")}${feTd(feDel([...gp, "levels"], i), "act")}</tr>`).join("")
+      || '<tr><td colspan="7" class="empty">No level lines.</td></tr>'}</tbody></table></div>
     ${feAct("addl", [gi], "+ Level line")}
     <h4 class="fe-h">Items <span class="hint">drawn in this order · line = value, step = 0/1 band (y0 → y1), mark = symbol at y when set,
       markv = base + value, point = symbol at the value, levelmap = value → level, vacline = line only while "on" series is set</span></h4>
@@ -182,12 +192,12 @@ function feDrawGraphs(b, ser) {
       <th class="c">y</th><th class="c">y0</th><th class="c">y1</th><th class="c">base</th><th class="c">beyond</th><th></th><th></th></tr></thead>
     <tbody>${its.map((it, i) => { const ip = [...gp, "items", i], t = it.type, nd = need[t] || [];
       const num = (k) => feTd(feIn([...ip, k], "num", { w: "6ch", dis: !nd.includes(k) && !(k === "beyond" && ["line", "point", "mark", "markv"].includes(t)) }), "c");
-      const more = ["width", "scale", "offset", "on", "map", "labels"].filter((k) => it[k] != null).length;
-      return `<tr>${feTd(feMove([...gp, "items"], i, its.length), "fe-mvc")}${feTd(feIn([...ip, "s"], "sel", { opts: sopts }))}
+      const more = FE_MORE.filter(([k, ty]) => it[k] != null && (!ty || ty.includes(t))).length;
+      return `<tr>${feTd(feMove([...gp, "items"], i, its.length), "fe-mvc")}${feTd(feIn([...ip, "s"], "sel", { opts: sopts }), "fe-grow")}
         ${feTd(feIn([...ip, "type"], "sel", { opts: FE_TYPES }).replace("<select", '<select data-redraw="1"'), "c")}${feTd(feIn([...ip, "color"], "color"), "c")}
         ${feTd(feIn([...ip, "sym"], "sel", { opts: FE_SYMS.map((s) => [s, s || "dot"]), dis: !["mark", "markv", "point"].includes(t) }), "c")}
         ${num("y")}${num("y0")}${num("y1")}${num("base")}${num("beyond")}
-        ${feTd(feAct("more", [gi, i], "More" + (more ? ` (${more})` : "") + "…", "", "width, scale, offset, on, level map"), "c")}${feTd(feDel([...gp, "items"], i), "act")}</tr>`; }).join("")
+        ${feTd(feAct("more", [gi, i], "More" + (more ? ` (${more})` : "") + "…", "", "label at right, line width, scale, offset, on, level map"), "c")}${feTd(feDel([...gp, "items"], i), "act")}</tr>`; }).join("")
       || '<tr><td colspan="12" class="empty">No items.</td></tr>'}</tbody></table></div>
     ${feAct("addi", [gi], "+ Item")}`;
 }
@@ -196,14 +206,14 @@ function feDrawTables(b) {
   const hn = Object.keys(hs?.names || {}).sort();
   b.innerHTML = `<h4 class="fe-h">Software <span class="hint">stock no. = 3 words W0 W1 W2 (6 bytes) shown W2 W1 W0, pad = digits of W0, W1, W2</span></h4>
     <div class="table-wrap"><table class="tbl fe-tbl"><thead><tr><th></th><th>Name</th><th class="c">Stock no. at</th><th class="c">Pad</th><th class="c">Parameter ver. at</th><th class="c">Core ver. at</th><th></th></tr></thead>
-    <tbody>${sw.map((s, i) => `<tr>${feTd(feMove(["software"], i, sw.length), "fe-mvc")}${feTd(feIn(["software", i, "name"], "text", { w: "14ch" }))}
+    <tbody>${sw.map((s, i) => `<tr>${feTd(feMove(["software"], i, sw.length), "fe-mvc")}${feTd(feIn(["software", i, "name"], "text"), "fe-grow")}
       ${feTd(feIn(["software", i, "stock", "addr"], "hex", { w: "8ch" }), "c")}${feTd(feIn(["software", i, "stock", "pad"], "pad", { w: "9ch" }), "c")}
       ${feTd(feIn(["software", i, "para"], "hex", { w: "8ch" }), "c")}${feTd(feIn(["software", i, "core"], "hex", { w: "8ch" }), "c")}${feTd(feDel(["software"], i), "act")}</tr>`).join("")
       || '<tr><td colspan="7" class="empty">No software rows.</td></tr>'}</tbody></table></div>${feAct("adds", [], "+ Software")}
 
     <h4 class="fe-h">Counters <span class="hint">2 bytes big-endian × mul · renaming one: models that hide it need to be ticked again</span></h4>
     <div class="table-wrap"><table class="tbl fe-tbl"><thead><tr><th></th><th>Name</th><th class="c">Address</th><th class="c">×</th><th class="c">Unit</th><th></th></tr></thead>
-    <tbody>${cn.map((c, i) => `<tr>${feTd(feMove(["counters"], i, cn.length), "fe-mvc")}${feTd(feIn(["counters", i, "name"], "text", { w: "26ch" }))}
+    <tbody>${cn.map((c, i) => `<tr>${feTd(feMove(["counters"], i, cn.length), "fe-mvc")}${feTd(feIn(["counters", i, "name"], "text"), "fe-grow")}
       ${feTd(feIn(["counters", i, "addr"], "hex", { w: "8ch" }), "c")}${feTd(feIn(["counters", i, "mul"], "num", { w: "5ch", ph: "1" }), "c")}
       ${feTd(feIn(["counters", i, "unit"], "text", { w: "8ch" }), "c")}${feTd(feDel(["counters"], i), "act")}</tr>`).join("")
       || '<tr><td colspan="6" class="empty">No counters.</td></tr>'}</tbody></table></div>${feAct("addc", [], "+ Counter")}
@@ -213,7 +223,7 @@ function feDrawTables(b) {
       ${feField("Rows", feIn(["history", "n"], "num", { ph: "4" }), "last … oldest")}</div>
     <div class="table-wrap"><table class="tbl fe-tbl"><thead><tr><th class="c">Code (hex)</th><th>Failure name</th><th></th></tr></thead>
     <tbody>${hn.map((k) => `<tr>${feTd(`<input class="mono" value="${esc(k)}" maxlength="2" data-ren="${fePath(["history", "names"])}" data-old="${esc(k)}" style="width:5ch">`, "c")}
-      ${feTd(feIn(["history", "names", k], "text", { w: "40ch" }))}${feTd(feDel(["history", "names"], k), "act")}</tr>`).join("")}</tbody></table></div>
+      ${feTd(feIn(["history", "names", k], "text"), "fe-grow")}${feTd(feDel(["history", "names"], k), "act")}</tr>`).join("")}</tbody></table></div>
     ${feAct("addh", [], "+ Code")}` : ""}
 
     <h4 class="fe-h">Error table ${er ? feAct("drop", ["errors"], "Remove section", "danger") : feAct("mk", ["errors"], "+ Add section")}</h4>
@@ -221,7 +231,7 @@ function feDrawTables(b) {
       ${feField("Total frequency at", feIn(["errors", "count"], "hex"))}</div>
     <div class="table-wrap"><table class="tbl fe-tbl"><thead><tr><th></th><th class="c">Row</th><th>Error name</th><th class="c">Addresses (1st / last / total)</th><th></th></tr></thead>
     <tbody>${(er.names || []).map((nm, i) => `<tr>${feTd(feMove(["errors", "names"], i, er.names.length), "fe-mvc")}${feTd(i + 1, "c small")}
-      ${feTd(feIn(["errors", "names", i], "text", { w: "40ch" }))}
+      ${feTd(feIn(["errors", "names", i], "text"), "fe-grow")}
       ${feTd(["first", "last", "count"].map((k) => { const a = rpN(er[k] ?? "x"); return Number.isFinite(a) ? feHex(a + 2 * i) : "?"; }).join(" / "), "c small mono")}
       ${feTd(feDel(["errors", "names"], i), "act")}</tr>`).join("")}</tbody></table></div>${feAct("adde", [], "+ Error row")}
     <p class="muted small-note">Each row reads its own address (row number × 2), so moving a row changes which bytes it shows.</p>` : ""}
@@ -250,9 +260,16 @@ function feCheck(P) {
   const color = (t, where, c) => { if (c != null && !/^#[0-9a-f]{6}$/i.test(c)) err(t, `${where}: color "${c}" (use #RRGGBB)`); };
   if (!Number.isInteger(P.size) || P.size <= 0) err("general", "EEPROM size must be a whole number of bytes");
   const L = P.log || {}, pts = L.points;
-  if (!Number.isInteger(pts) || pts <= 0) err("general", "Log points must be a whole number > 0");
-  addr("general", "Number of data", L.count);
-  if (!isNum(L.perDay) || L.perDay <= 0) err("general", "Points per day must be > 0");
+  const idOnly = !P.log && !Object.keys(P.series || {}).length && !(P.graphs || []).length;   // PWRs before decoding: identify only
+  if (!idOnly) {
+    if (!Number.isInteger(pts) || pts <= 0) err("general", "Log points must be a whole number > 0");
+    addr("general", "Number of data", L.count, 1, false);            // empty = every point has data (PWRs without a count byte)
+    if (!isNum(L.perDay) || L.perDay <= 0) err("general", "Points per day must be > 0");
+  }
+  if (FE.fam.kind === "pwrs") {
+    const id = P.ident || {};
+    addr("general", "Checksum", id.sum, 2); addr("general", "Drawing no.", id.dwg, 3); addr("general", "Group", id.grp);
+  }
   if (!/\S/.test(FE.name || "")) err("general", "Family name is empty");
   const sens = P.sensors || {};
   for (const [k, a] of Object.entries(sens)) {
@@ -263,10 +280,13 @@ function feCheck(P) {
   for (const [k, s] of Object.entries(ser)) {
     const w = `Series ${k}`;
     if (!FE_CONV.includes(s.conv)) err("series", `${w}: convert "${s.conv ?? ""}" unknown`);
-    addr("series", w, s.addr, Number.isInteger(pts) ? pts : 1);
+    addr("series", w, s.addr, Number.isInteger(pts) ? Math.ceil(pts / (s.div > 1 ? s.div : 1)) : 1);   // div: JSON only (one byte for div points)
     if (s.conv === "therm" && !sens[s.sensor]) err("series", `${w}: sensor "${s.sensor ?? ""}" does not exist`);
     if (s.conv === "bit" && !(Number.isInteger(s.bit) && s.bit >= 0 && s.bit <= 7)) err("series", `${w}: bit must be 0–7`);
-    if (s.conv === "nibble" && s.mul != null && !isNum(s.mul)) err("series", `${w}: × must be a number`);
+    if (["nibble", "field", "lin"].includes(s.conv) && s.mul != null && !isNum(s.mul)) err("series", `${w}: × must be a number`);
+    if ((s.conv === "field" || s.conv === "lin") && s.add != null && !isNum(s.add)) err("series", `${w}: + must be a number`);
+    if (s.conv === "field" && !(Number.isInteger(s.bit ?? 0) && (s.bit ?? 0) >= 0 && Number.isInteger(s.len ?? 1) && (s.len ?? 1) >= 1 && (s.bit ?? 0) + (s.len ?? 1) <= 8))
+      err("series", `${w}: bit + len must fit in one byte (bit 0–7, len ≥ 1)`);
     if (s.conv === "table" && !Array.isArray((P.tables || {})[s.table])) err("series", `${w}: lookup table "${s.table ?? ""}" does not exist`);
     if (s.conv === "volt" && !(isNum(P.volt?.ratio) && P.volt.ratio > 0)) err("general", `${w} uses volt: set the divider ratio`);
     if (!s.name) warn("series", `${w}: no name (the ID is shown)`);
@@ -286,6 +306,9 @@ function feCheck(P) {
       if ((it.type === "step" || it.type === "vacline") && !(isNum(it.y0) && isNum(it.y1))) err(t, `${iw}: needs y0 and y1`);
       if (it.type === "vacline" && !ser[it.on]) err(t, `${iw}: vacline needs "on" series (More…)`);
       if (it.type === "levelmap" && !(it.map && Object.keys(it.map).length && Object.values(it.map).every(isNum))) err(t, `${iw}: levelmap needs value → y rows (More…)`);
+      if (it.labelY != null && !isNum(it.labelY)) err(t, `${iw}: label y must be a number`);
+      if (it.label && it.labelY == null && ["line", "point", "levelmap"].includes(it.type)) err(t, `${iw}: label at right needs its y (More…)`);
+      for (const [k, ty, nm] of FE_MORE) if (ty && it[k] != null && !ty.includes(it.type)) warn(t, `${iw}: ${nm} is set but type ${it.type} does not use it (More… to clear)`);
     });
   });
   (P.software || []).forEach((s, i) => { const w = `Software ${s.name || i + 1}`; addr("tables", w + " stock no.", s.stock?.addr, 6); addr("tables", w + " parameter", s.para, 2); addr("tables", w + " core", s.core, 2); });
@@ -422,31 +445,45 @@ $("#fe-body").addEventListener("click", async (ev) => {
   }
   feChanged(true);
 });
-/* item details: width, scale, offset, "on" series (vacline), value → level rows (levelmap) */
+/* item details shown in More… by type: [key, types that use it (null = all), name] */
+const FE_MORE = [["label", null, "Label at right"], ["labelY", null, "Label y"], ["width", ["line", "levelmap", "vacline"], "Line width"],
+  ["scale", ["line"], "Scale"], ["offset", ["line"], "Offset"], ["on", ["vacline"], '"On" series'], ["map", ["levelmap"], "Level map"]];
+const FE_LABDEF = { step: "y0 (name at the band)", vacline: "y0", mark: "y", markv: "base", line: "needed", point: "needed", levelmap: "needed" };
 async function feMore(gi, ii) {
-  const it = FE.P.graphs[gi].items[ii], ser = Object.keys(FE.P.series || {});
+  const it = FE.P.graphs[gi].items[ii], ser = Object.keys(FE.P.series || {}), t = it.type;
+  const use = (k) => { const m = FE_MORE.find((x) => x[0] === k); return !m[1] || m[1].includes(t); };
+  const stale = FE_MORE.filter(([k, ty]) => ty && !ty.includes(t) && it[k] != null);
   const rows = Object.keys(it.map || {}).map((k) => `${k} | ${it.map[k]} | ${(it.labels || {})[k] ?? ""}`).join("\n");
-  const ok = await ask(`Graph ${gi + 1} · item ${ii + 1} (${it.s})`, `<div class="form">
+  const defT = ["step", "vacline", "mark", "markv"].includes(t) ? "series name" : "none";
+  const ok = await ask(`Graph ${gi + 1} · item ${ii + 1} (${it.s}) · ${t}`, `<div class="form">
     <div class="fe-grid">
-      <label>Line width <span class="hint">default 1.8</span><input name="width" value="${it.width ?? ""}" inputmode="decimal"></label>
-      <label>Scale <span class="hint">line: value × scale</span><input name="scale" value="${it.scale ?? ""}" inputmode="decimal"></label>
-      <label>Offset <span class="hint">line: + offset</span><input name="offset" value="${it.offset ?? ""}" inputmode="decimal"></label>
-      <label>On series <span class="hint">vacline: drawn while this is set</span><select name="on"><option value="">-</option>${ser.map((k) => `<option${it.on === k ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></label>
+      <label>Label at right <span class="hint">empty = ${defT}</span><input name="label" value="${esc(it.label ?? "")}" maxlength="40"></label>
+      <label>Label y <span class="hint">empty = ${FE_LABDEF[t] || "needed"}</span><input name="labelY" value="${it.labelY ?? ""}" inputmode="decimal"></label>
+      ${use("width") ? `<label>Line width <span class="hint">default 1.8</span><input name="width" value="${it.width ?? ""}" inputmode="decimal"></label>` : ""}
+      ${use("scale") ? `<label>Scale <span class="hint">value × scale</span><input name="scale" value="${it.scale ?? ""}" inputmode="decimal"></label>
+      <label>Offset <span class="hint">+ offset</span><input name="offset" value="${it.offset ?? ""}" inputmode="decimal"></label>` : ""}
+      ${use("on") ? `<label>On series <span class="hint">drawn while this is set</span><select name="on"><option value="">-</option>${ser.map((k) => `<option${it.on === k ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></label>` : ""}
     </div>
-    <label>Level map <span class="hint">levelmap: one row per value: value | y | label (e.g. <span class="mono">3 | -34 | 3°C R set</span>)</span>
-      <textarea name="map" rows="9" class="fe-json" spellcheck="false">${esc(rows)}</textarea></label>
+    ${use("map") ? `<label>Level map <span class="hint">one row per value: value | y | label (e.g. <span class="mono">3 | -34 | 3°C R set</span>)</span>
+      <textarea name="map" rows="9" class="fe-json" spellcheck="false">${esc(rows)}</textarea></label>` : ""}
+    ${stale.length ? `<label class="fe-stale"><input type="checkbox" name="clear" checked> Clear what type ${esc(t)} does not use:
+      ${stale.map(([k, , nm]) => esc(nm)).join(", ")}</label>` : ""}
+    <p class="muted small-note">Fields shown depend on the type (${esc(t)}). Change the type in the table first if you need another one.</p>
     <p id="dlg-msg" class="msg"></p></div>`, { ok: "Apply", onOk: (f) => {
       const num = (v) => (v.trim() === "" ? undefined : Number(v));
-      for (const k of ["width", "scale", "offset"]) { const v = num(f[k].value); if (v !== undefined && !Number.isFinite(v)) return `${k} must be a number`; }
+      const nums = ["labelY", "width", "scale", "offset"].filter((k) => f[k]);
+      for (const k of nums) { const v = num(f[k].value); if (v !== undefined && !Number.isFinite(v)) return `${k} must be a number`; }
       const map = {}, labels = {};
-      for (const line of f.map.value.split("\n").map((s) => s.trim()).filter(Boolean)) {
-        const [k, y, ...lab] = line.split("|").map((s) => s.trim());
+      if (f.map) for (const line of f.map.value.split("\n").map((x) => x.trim()).filter(Boolean)) {
+        const [k, y, ...lab] = line.split("|").map((x) => x.trim());
         if (!k || !Number.isFinite(Number(y))) return `Level map row "${line}": needs value | y`;
         map[k] = Number(y); if (lab.join("|")) labels[k] = lab.join("|");
       }
-      for (const k of ["width", "scale", "offset"]) { const v = num(f[k].value); if (v === undefined) delete it[k]; else it[k] = v; }
-      if (f.on.value) it.on = f.on.value; else delete it.on;
-      if (Object.keys(map).length) { it.map = map; if (Object.keys(labels).length) it.labels = labels; else delete it.labels; } else { delete it.map; delete it.labels; }
+      if (f.label.value.trim()) it.label = f.label.value.trim(); else delete it.label;
+      for (const k of nums) { const v = num(f[k].value); if (v === undefined) delete it[k]; else it[k] = v; }
+      if (f.on) { if (f.on.value) it.on = f.on.value; else delete it.on; }
+      if (f.map) { if (Object.keys(map).length) { it.map = map; if (Object.keys(labels).length) it.labels = labels; else delete it.labels; } else { delete it.map; delete it.labels; } }
+      if (f.clear && f.clear.checked) for (const [k] of stale) { delete it[k]; if (k === "map") delete it.labels; }
       return "";
     } });
   if (ok) feChanged(true);
@@ -571,7 +608,8 @@ async function fePrev() {
     const b = FE.bytes[id], f = FE.files.find((x) => String(x.id) === id);
     const m = (RP.models || []).find((x) => String(x.id) === $("#fe-pmodel").value);
     if (b.length !== FE.P.size) { box.innerHTML = ""; return msg(pm, `File is ${b.length} bytes, this family reads ${FE.P.size ?? "?"} bytes.`, "warn"); }
-    const P = rpMerge(FE.P, m ? m.overrides || {} : {});
+    const P = rpProfileFor(FE.P, m ? m.overrides || {} : {});
+    if (!Object.keys(P.series || {}).length) { box.innerHTML = ""; msg(pm, "Nothing to draw yet: add series and graphs first.", "warn"); return; }
     box.innerHTML = rpRender(P, b, { file: f, model: m || { name: FE.name }, sku: f.name.replace(/\.bin$/i, "") });
     rpFit();
     msg(pm, FE.check.E.length ? "Preview drawn with errors in the settings: some parts may be wrong." : "", FE.check.E.length ? "warn" : "");

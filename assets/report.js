@@ -31,7 +31,36 @@ function rpStock(b, st) {
   return String(w[2]).padStart(p[2], "0") + String(w[1]).padStart(p[1], "0") + String(w[0]).padStart(p[0], "0");
 }
 const RP_ADC_STOCK = { addr: 0xF55, pad: [4, 4, 2] };                              // main stock no. in every ADC log map
-function rpDetect(b) {
+/* family profile + its variant (model overrides.variant -> profile.variants[name]) + the model's own overrides */
+const rpProfileFor = (base, ov = {}) => rpMerge(rpMerge(base, (base.variants || {})[ov.variant] || {}), ov);
+/* PWRs: drawing no. beside the checksum; the place comes from each PWRs family (size + ident) - same rule as the Worker */
+const RP_PW_LET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+function rpPwrsDetect(b) {
+  const seen = new Set();
+  let first = null, fits = 0;
+  for (const f of RP.families || []) {
+    if (f.kind !== "pwrs" || Number(f.size) !== b.length) continue;
+    let id; try { id = JSON.parse(f.ident || "null"); } catch { id = null; }
+    if (!id) continue;
+    const s = rpN(id.sum), d = rpN(id.dwg), g = rpN(id.grp), lk = [s, d, g].join();
+    if (seen.has(lk) || ![s, d, g].every(Number.isInteger) || s + 1 >= b.length || d + 2 >= b.length || g >= b.length) continue;
+    seen.add(lk);
+    let t = 0;
+    for (let i = 0; i < s; i++) t += b[i];
+    if (((0xFFFF - t) & 0xFFFF) !== rpWord(b, s)) continue;
+    fits++;
+    const n = (b[d] << 16) | (b[d + 1] << 8) | b[d + 2];
+    if (!n || n > 9999999) continue;
+    const num = "HH" + String(n).padStart(7, "0"), key = num + (RP_PW_LET[b[g] - 1] || "");
+    const m = (RP.models || []).find((x) => x.kind === "pwrs" && x.key.slice(0, 9) === num);
+    const r = { kind: "pwrs", key: m ? m.key : key, chip: key, num, sum: s };
+    if (m) return r;                                      // a known model wins over a layout that only fits by chance
+    first = first || r;
+  }
+  return fits === 1 ? first : null;                      // no model + more than one layout fits = can't tell which number is real
+}
+function rpDetect(b, kind) {
+  if (kind === "pwrs") return rpPwrsDetect(b);
   if (b.length === 4096) {
     const stock = rpStock(b, RP_ADC_STOCK);
     if (/^0+$/.test(stock)) return null;                 // all zero = empty chip / not an ADC log
@@ -41,8 +70,9 @@ function rpDetect(b) {
 }
 
 /* ---------- decode one series at log index i ---------- */
+const rpAt = (s, i) => rpN(s.addr) + (s.div > 1 ? Math.floor(i / s.div) : i);     // div 2 = one byte for 2 points (PWRs, every 4 h)
 function rpValue(P, s, b, i) {
-  const byte = b[rpN(s.addr) + i];
+  const byte = b[rpAt(s, i)];
   const vs = P.vsupply || 5;
   switch (s.conv) {
     case "therm": {
@@ -54,6 +84,8 @@ function rpValue(P, s, b, i) {
     }
     case "bit": return (byte >> s.bit) & 1;
     case "nibble": return ((s.hi ? byte >> 4 : byte) & 15) * (s.mul || 1);
+    case "field": return ((byte >> (s.bit || 0)) & ((1 << (s.len || 1)) - 1)) * (s.mul ?? 1) + (s.add || 0);   // bits bit..bit+len-1 (PWRs)
+    case "lin": return byte * (s.mul ?? 1) + (s.add || 0);                                                    // byte × mul + add (PWRs)
     case "table": { if (!byte) return null; const t = (P.tables || {})[s.table]; return t ? t[byte] ?? null : null; }
     case "volt": return byte ? ((P.volt.vs ?? vs) * byte / 255) / P.volt.ratio / P.volt.peak : null;   // vs: 3.3 V boards (FUJI, HOSHI H10)
     default: return byte;
@@ -104,9 +136,11 @@ function rpGraph(P, g, b, n, gi = 0) {
   }
   out.push(`<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#000" stroke-width="0.8"/>`,
     `<text x="${L + pw / 2}" y="${H - 8}" text-anchor="middle" ${RP_AX}>${esc(P.log.label || "")}</text>`);
+  if (g.yLabel) out.push(`<text x="11" y="${T + ph / 2}" text-anchor="middle" transform="rotate(-90 11 ${T + ph / 2})" ${RP_AX}>${esc(g.yLabel)}</text>`);
   for (const lv of g.levels || []) {
     if (hide.has(rpLevelKey(gi, lv))) continue;
-    out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(lv.y)}" y2="${Y(lv.y)}" stroke="${lv.color}" stroke-width="1" ${lv.dash ? 'stroke-dasharray="5 4"' : ""}/>`);
+    if (lv.line !== false)                                // line: false = label only (PWRs reference text)
+      out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(lv.y)}" y2="${Y(lv.y)}" stroke="${lv.color}" stroke-width="1" ${lv.dash ? 'stroke-dasharray="5 4"' : ""}/>`);
     lab.push([lv.y, lv.label, lv.color]);
   }
   for (const it of g.items) {
@@ -114,6 +148,9 @@ function rpGraph(P, g, b, n, gi = 0) {
     if (!s || hide.has(rpItemKey(gi, it))) continue;
     const name = s.name || it.s, c = it.color || "#000";
     const val = (i) => (i < n ? rpValue(P, s, b, i) : null);
+    /* label at the right edge: it.label / it.labelY replace the default (step, vacline: name at y0 / mark: name at y / markv: at base,
+       line / point / levelmap: none unless it.label is set) */
+    const itemLab = (defY, defT) => { const t = it.label || defT, y = it.labelY ?? defY; if (t && Number.isFinite(y)) lab.push([y, t, c]); };
     if (it.type === "line" || it.type === "levelmap" || it.type === "vacline") {
       /* like the Excel chart: a value that cannot be converted (byte 00, sensor open / short) or a slot with no data yet
          is drawn far outside the axis, so the line shoots off the chart there (clipped at the frame) instead of leaving a gap.
@@ -125,7 +162,7 @@ function rpGraph(P, g, b, n, gi = 0) {
         if (it.type === "line") {
           if (i >= n) v = it.beyond ?? OFF;
           else {
-            const raw = b[rpN(s.addr) + i];
+            const raw = b[rpAt(s, i)];
             v = rpValue(P, s, b, i);
             if (v == null && s.conv === "table" && raw) { pen = false; continue; }     // value missing from the table = gap (Excel #VALUE!)
             v = offv(v == null ? null : v * (it.scale ?? 1) + (it.offset ?? 0));
@@ -140,13 +177,14 @@ function rpGraph(P, g, b, n, gi = 0) {
           out.push(`<line x1="${L}" x2="${L + pw}" y1="${Y(y)}" y2="${Y(y)}" stroke="${c}" stroke-width="0.6" stroke-dasharray="3 3" opacity=".7"/>`);
           lab.push([y, it.labels?.[k] || k, c]);
         }
-      } else if (it.type === "vacline") lab.push([it.y0, name, c]);
+      }
+      itemLab(it.type === "vacline" ? it.y0 : null, it.type === "vacline" ? name : "");
       leg.push(`<span class="rp-lg"><svg class="rp-ic" viewBox="0 0 26 12"><line x1="1" x2="25" y1="6" y2="6" stroke="${c}" stroke-width="2.4"/></svg>${esc(name)}</span>`);
     } else if (it.type === "step") {
       let d = "";
       for (let i = 0; i < pts; i++) d += (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(val(i) ? it.y1 : it.y0).toFixed(1);
       out.push(`<path d="${d}" fill="none" stroke="${c}" stroke-width="1.6"/>`);
-      lab.push([it.y0, name, c]);
+      itemLab(it.y0, name);
       leg.push(`<span class="rp-lg"><svg class="rp-ic" viewBox="0 0 26 12"><line x1="1" x2="25" y1="6" y2="6" stroke="${c}" stroke-width="2.4"/></svg>${esc(name)}</span>`);
     } else {                                              // symbols: mark (fixed row), markv (base + value), point (at value)
       for (let i = 0; i < pts; i++) {
@@ -158,7 +196,8 @@ function rpGraph(P, g, b, n, gi = 0) {
         else y = v;
         if (inside(y)) out.push(rpSym(it.sym, X(i), Y(y), c));
       }
-      if (it.type !== "point") lab.push([it.y ?? it.base, name, c]);
+      if (it.type === "point") itemLab(null, "");
+      else itemLab(it.type === "mark" ? it.y : it.base, name);
       leg.push(`<span class="rp-lg"><svg class="rp-ic sym" viewBox="-7 -1 26 14">${rpSym(it.sym, 6, 6, c)}</svg>${esc(name)}</span>`);
     }
   }
@@ -187,13 +226,15 @@ const rpVer = (b, a) => `V${String(b[rpN(a)]).padStart(2, "0")}R${String(b[rpN(a
 const rpDate = (ts) => { const d = new Date(ts * 1000), p = (v) => String(v).padStart(2, "0");
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 function rpRender(P, b, info) {
-  const n = Math.min(b[rpN(P.log.count)], P.log.points);
+  const n = P.log.count != null && P.log.count !== "" ? Math.min(b[rpN(P.log.count)], P.log.points) : P.log.points;   // no count byte = every point is data
   const pg1 = [], pg2 = [], pg3 = [];
   const sw = (P.software || []).map((s) => [esc(s.name), rpStock(b, s.stock), rpVer(b, s.para), rpVer(b, s.core)]);
   pg1.push(`<div class="rp-hdr"><div class="rp-prog">EEPROM Programmer Device · ${esc(APP_VER)}</div><div class="rp-date">${rpDate(info.file.created_at)}</div></div>
     <div class="rp-cardrow"><div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name.replace(/\s+/g, "_") : "Unknown")}</b></div></div>`);
   pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>SKU</th><td id="rp-sku-cell">${esc(info.sku)}</td></tr></tbody></table>`);
-  pg1.push(`<table class="rp-tbl rp-sw"><thead><tr><th>Software</th><th>Stock number</th><th>Parameter version</th><th>Core version</th></tr></thead>
+  if (P.ident && info.model) pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>Part No</th><td class="mono">${esc(info.model.key)}</td></tr>
+    <tr><th>Model</th><td>${esc(info.model.name)}</td></tr></tbody></table>`);
+  if (sw.length) pg1.push(`<table class="rp-tbl rp-sw"><thead><tr><th>Software</th><th>Stock number</th><th>Parameter version</th><th>Core version</th></tr></thead>
     <tbody>${sw.map((r) => `<tr><th>${r[0]}</th><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("")}</tbody></table>`);
   if (P.history) {
     const hs = P.history, rows = [];
@@ -208,7 +249,9 @@ function rpRender(P, b, info) {
   const cnts = (P.counters || []).filter((c) => !hide.has(rpCntKey(c)));
   if (cnts.length) pg1.push(`<table class="rp-tbl rp-cnt"><tbody>${cnts.map((c) =>
     `<tr><th>${esc(c.name)}</th><td>${rpWord(b, rpN(c.addr)) * (c.mul || 1)} ${esc(c.unit || "")}</td></tr>`).join("")}</tbody></table>`);
+  for (const gd of (P.grids || []).filter((x) => x.page !== 3)) pg1.push(rpGrid(P, gd, b, hide));
   (P.graphs || []).forEach((g, i) => (i === 0 ? pg1 : pg2).push(rpGraph(P, g, b, n, i)));
+  for (const gd of (P.grids || []).filter((x) => x.page === 3)) pg3.push(rpGrid(P, gd, b, hide));
   if (P.errors) {
     const e = P.errors;                                   // row i keeps its own address even when rows above it are hidden
     const rows = e.names.map((nm, i) => [nm, i]).filter(([nm]) => !hide.has(rpErrKey(nm)));
@@ -231,6 +274,29 @@ function rpRender(P, b, info) {
   return [pg1, pg2, pg3].filter((p) => p.length).map((p) => `<div class="rp-page">${p.join("")}</div>`).join("");
 }
 
+/* generic table (PWRs): every cell has its own address
+   grid = {title, page: 1 | 3, cols: ["Days from 1st", ...], rows: [{name, cells: ["0xE77", ...], size: 1 | 2, mul, unit, code: "<P.codes name>"}]}
+   a value found in P.codes[code] is shown as its text; a model hides a row with "row:<grid title>:<row name>" */
+const rpRowKey = (gd, r) => `row:${gd.title}:${r.name}`;
+function rpGrid(P, gd, b, hide) {
+  const rows = (gd.rows || []).filter((r) => !hide.has(rpRowKey(gd, r)));
+  if (!rows.length) return "";
+  /* one cell: the row's settings, replaced per column by gd.colSpec[i] (e.g. failure history: code column + days column).
+     size 2 = word big-endian, bit / len = bit field of a byte, value × mul + add, code = text from P.codes[code] */
+  const cell = (row, a, ci) => {
+    if (a == null || a === "") return "";
+    const r = { ...row, ...((gd.colSpec || [])[ci] || {}) }, at = rpN(a);
+    if (!(at >= 0 && at + (r.size === 2 ? 1 : 0) < b.length)) return "-";
+    let raw = r.size === 2 ? rpWord(b, at) : b[at];
+    if (r.bit != null || r.len != null) raw = (raw >> (r.bit || 0)) & ((1 << (r.len || 1)) - 1);
+    if (r.code) { const t = (P.codes || {})[r.code]?.[String(raw)]; return t != null ? `${esc(t)} <span class="rp-code">(${raw})</span>` : String(raw); }
+    const v = raw * (r.mul ?? 1) + (r.add || 0);
+    return `${Number.isInteger(v) ? v : +v.toFixed(2)}${r.unit ? " " + esc(r.unit) : ""}`;
+  };
+  const head = gd.cols && gd.cols.length ? `<thead><tr><th>${esc(gd.title || "")}</th>${gd.cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>` : "";
+  return `<table class="rp-tbl rp-grid">${head}<tbody>${rows.map((r) => `<tr><th>${esc(r.name)}</th>${(r.cells || []).map((a, ci) => `<td>${cell(r, a, ci)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+
 /* ---------- view #report-<file id> ---------- */
 async function openReport(id) {
   const box = $("#rp-zoombox"), msgEl = $("#rp-msg");
@@ -240,8 +306,8 @@ async function openReport(id) {
     const f = fr.files.find((x) => x.id === id);
     if (!f) throw new ApiError(404, "not_found");
     RP.file = f; RP.bytes = new Uint8Array(await bin.blob.arrayBuffer());
-    const det = rpDetect(RP.bytes);
-    RP.kind = f.rp_kind || (det && det.kind) || RP.kind;
+    RP.kind = f.rp_kind || (rpDetect(RP.bytes) ? "adc" : RP.kind);
+    const det = rpDetect(RP.bytes, RP.kind);
     setTab(RP.kind);
     $("#rp-back").href = "#" + RP.kind;
     $("#rp-back").textContent = "← " + RP_KIND_NAME[RP.kind];
@@ -257,7 +323,10 @@ async function reportDraw() {
   const box = $("#rp-zoombox"), msgEl = $("#rp-msg"), det = RP.det, b = RP.bytes;
   const pick = $("#rp-model").value;
   const m = pick ? RP.models.find((x) => String(x.id) === pick) : det && RP.models.find((x) => x.kind === det.kind && x.key === det.key);
-  $("#rp-detect").textContent = det ? `Read from the chip: stock no. ${det.stock} → model key ${det.key}` : "This file is not a known log format (needs 4096 bytes).";
+  $("#rp-detect").textContent = !det ? (RP.kind === "pwrs" ? "No drawing no. found: size and checksum fit no PWRs family. Pick the model above."
+      : "This file is not a known log format (needs 4096 bytes).")
+    : det.kind === "pwrs" ? `Read from the chip: drawing no. ${det.chip} (checksum at 0x${det.sum.toString(16).toUpperCase()} OK)` + (det.key !== det.chip ? ` → model ${det.key}` : "")
+    : `Read from the chip: stock no. ${det.stock} → model key ${det.key}`;
   $("#rp-addmodel").hidden = true;
   if (!m) {
     box.innerHTML = "";
@@ -268,12 +337,28 @@ async function reportDraw() {
   }
   const fam = await rpFamilyProfile(m.family_id);
   const base = fam.profile && Object.keys(fam.profile).length ? fam.profile : fam.draft;
-  if (!base || !base.series) { box.innerHTML = ""; msg(msgEl, `Family ${fam.name} has no published profile yet.`, "warn"); return; }
-  const P = rpMerge(base, m.overrides || {});
+  if (!base || !base.series) {
+    box.innerHTML = RP.kind === "pwrs" && base ? rpIdentCard(rpProfileFor(base, m.overrides || {}), fam, m, det) : "";
+    msg(msgEl, RP.kind === "pwrs" ? `Model found. Family ${fam.name} has no decoding yet, so there is no report to draw.` : `Family ${fam.name} has no published profile yet.`, "warn");
+    return;
+  }
+  const P = rpProfileFor(base, m.overrides || {});
   msg(msgEl, fam.profile && Object.keys(fam.profile).length ? "" : `Family ${fam.name} is not published: showing its draft.`, fam.profile && Object.keys(fam.profile).length ? "" : "warn");
   RP.model = m;
   box.innerHTML = rpRender(P, b, { file: RP.file, model: m, sku: $("#rp-sku").value });
   rpFit();
+}
+/* PWRs before its family can decode: what was found on the chip */
+function rpIdentCard(P, fam, m, det) {
+  const id = P.ident || {}, row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+  return `<div class="rp-page"><table class="rp-tbl rp-ident"><tbody>
+    ${row("Model", esc(m.name))}${row("Model key", `<span class="mono">${esc(m.key)}</span>`)}
+    ${row("Read from the chip", det ? `<span class="mono">${esc(det.chip)}</span>` : "- (model picked by hand)")}
+    ${row("Family", esc(fam.name) + (fam.version ? ` v${fam.version}.${fam.minor || 0}` : " (draft)"))}
+    ${m.overrides?.variant ? row("Variant", esc(m.overrides.variant)) : ""}
+    ${row("EEPROM size", (P.size || RP.bytes.length) + " B")}
+    ${row("Checksum / drawing no. / group at", [id.sum, id.dwg, id.grp].map((x) => esc(x || "-")).join(" / "))}
+  </tbody></table></div>`;
 }
 /* the graph SVG shrinks with the page (viewBox RPG.W wide): scale the HTML legend by the same factor,
    so legend text and the labels beside the graph stay the same size (--rp-k = drawn width / RPG.W) */
@@ -508,8 +593,8 @@ async function rpModelDialog(m = {}) {
 /* model overrides as a form: sensor per thermistor series, voltage, and the rest as JSON (hide = the checkboxes) */
 const RP_VOLT = ["vs", "ratio", "peak"];
 function rpOvrSplit(o, P) {                                // -> { sens: {series id: sensor}, volt: {...}, other: {...} }
-  const other = JSON.parse(JSON.stringify(o || {})), sens = {}, volt = {};
-  delete other.hide;
+  const other = JSON.parse(JSON.stringify(o || {})), sens = {}, volt = {}, variant = other.variant || "";
+  delete other.hide; delete other.variant;
   for (const [id, so] of Object.entries(other.series || {})) {
     if (so && so.sensor != null && (P.series || {})[id]?.conv === "therm") { sens[id] = so.sensor; delete so.sensor; }
     if (so && !Object.keys(so).length) delete other.series[id];
@@ -517,12 +602,15 @@ function rpOvrSplit(o, P) {                                // -> { sens: {series
   if (other.series && !Object.keys(other.series).length) delete other.series;
   for (const k of RP_VOLT) if (other.volt && other.volt[k] != null) { volt[k] = other.volt[k]; delete other.volt[k]; }
   if (other.volt && !Object.keys(other.volt).length) delete other.volt;
-  return { sens, volt, other };
+  return { sens, volt, other, variant };
 }
 function rpOvrFill(P, o) {
-  const box = $("#rp-ovr"), { sens, volt, other } = rpOvrSplit(o, P);
+  const box = $("#rp-ovr"), { sens, volt, other, variant } = rpOvrSplit(o, P);
   const th = Object.entries(P.series || {}).filter(([, s]) => s.conv === "therm"), names = Object.keys(P.sensors || {});
-  box.innerHTML = `<fieldset><legend>Thermistor sensor per series</legend><div class="rp-ovr-grid">${th.map(([id, s]) =>
+  const vars = Object.keys(P.variants || {});
+  if (variant && !vars.includes(variant)) vars.push(variant);
+  box.innerHTML = (vars.length ? `<fieldset><legend>Variant <span class="hint">software of this model: the family's differences for it are used</span></legend>
+      <select id="rp-ovr-var"><option value="">none (family as it is)</option>${vars.map((v) => `<option${v === variant ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></fieldset>` : "") + `<fieldset><legend>Thermistor sensor per series</legend><div class="rp-ovr-grid">${th.map(([id, s]) =>
       `<label>${esc(s.name || id)} <span class="hint">family: ${esc(s.sensor)}</span><select data-sens="${esc(id)}">
         <option value="">same as family</option>${names.filter((n) => n !== s.sensor).map((n) => `<option${sens[id] === n ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("")
       || '<span class="muted">No thermistor series.</span>'}</div></fieldset>
@@ -543,6 +631,7 @@ function rpOvrRead(orig) {                                // overrides without h
     if (!o || typeof o !== "object" || Array.isArray(o)) return "Other changes: must be one JSON object { … }.";
     delete o.hide;
   }
+  if ($("#rp-ovr-var") && $("#rp-ovr-var").value) o.variant = $("#rp-ovr-var").value;
   for (const el of box.querySelectorAll("select[data-sens]")) if (el.value) {
     o.series = o.series || {};
     o.series[el.dataset.sens] = { ...(o.series[el.dataset.sens] || {}), sensor: el.value };

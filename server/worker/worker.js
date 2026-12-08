@@ -182,6 +182,50 @@ function adcKey(b) {
   return /^\d{10}$/.test(st) && !/^0+$/.test(st) ? st.slice(0, 5) : "";   // all zero = empty / not an ADC log
 }
 
+/* PWRs (R2): model key = EEPROM drawing no. read from the chip. Where it sits depends on the board, so try the place
+   each PWRs family gives (profile.size + profile.ident {sum, dwg, grp}) when the size matches and that checksum is right.
+   key = "HH" + 24-bit number as 7 digits + group letter (1 = A .. no I); a model matches on the 9-char number only
+   (the group byte in old masters does not always follow the letter) */
+const PW_LET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const hexN = (v) => (typeof v === "number" ? v : parseInt(String(v), 16));
+const RP_LIVE = "CASE WHEN version > 0 THEN profile ELSE COALESCE(draft, profile) END";       // published, or the draft of a new family
+async function pwrsLayouts(env) {
+  const r = await env.DB.prepare(`SELECT json_extract(${RP_LIVE}, '$.size') AS size, json_extract(${RP_LIVE}, '$.ident') AS ident
+     FROM rp_families WHERE kind = 'pwrs'`).all();
+  const seen = new Map();
+  for (const x of r.results) {
+    let id; try { id = JSON.parse(x.ident || "null"); } catch { id = null; }
+    if (!id || !x.size) continue;
+    const l = { size: Number(x.size), sum: hexN(id.sum), dwg: hexN(id.dwg), grp: hexN(id.grp) };
+    if ([l.sum, l.dwg, l.grp].every(Number.isInteger)) seen.set(Object.values(l).join(","), l);
+  }
+  return [...seen.values()];
+}
+function pwrsRead(b, layouts) {                  // -> [{num: "HH0014550", key: "HH0014550A"}] for every layout that fits
+  const out = [];
+  for (const l of layouts) {
+    if (l.size !== b.length || l.sum + 1 >= b.length || l.dwg + 2 >= b.length || l.grp >= b.length) continue;
+    let t = 0;
+    for (let i = 0; i < l.sum; i++) t += b[i];
+    if (((0xFFFF - t) & 0xFFFF) !== ((b[l.sum] << 8) | b[l.sum + 1])) continue;
+    out.fits = (out.fits || 0) + 1;
+    const n = (b[l.dwg] << 16) | (b[l.dwg + 1] << 8) | b[l.dwg + 2];
+    if (!n || n > 9999999) continue;
+    const num = "HH" + String(n).padStart(7, "0");
+    if (!out.some((x) => x.num === num)) out.push({ num, key: num + (PW_LET[b[l.grp] - 1] || "") });
+  }
+  return out;                                    // out.fits = layouts whose checksum is right (blank drawing no. counted too)
+}
+async function pwrsKey(env, b, layouts) {        // model key if a model has this number, else the key read from the chip, "" = none
+  const c = pwrsRead(b, layouts || await pwrsLayouts(env));
+  for (const x of c) {
+    const m = await env.DB.prepare("SELECT key FROM rp_models WHERE kind = 'pwrs' AND substr(key, 1, 9) = ?").bind(x.num).first();
+    if (m) return m.key;
+  }
+  return c.length && c.fits === 1 ? c[0].key : "";     // no model + more than one layout fits = can't tell which number is real
+}
+const rpKeyOf = async (env, kind, data) => (kind === "pwrs" ? pwrsKey(env, data) : adcKey(data));
+
 function bytesOf(v) {                       // D1 returns BLOB as Array<number> or ArrayBuffer
   return v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v || []);
 }
@@ -315,7 +359,9 @@ async function rpFamilies(req, env) {
       (SELECT v.created_at FROM rp_family_versions v WHERE v.family_id = f.id ORDER BY v.version DESC LIMIT 1) AS published_at,
       (SELECT pu.name FROM rp_family_versions v JOIN users pu ON pu.id = v.user_id WHERE v.family_id = f.id ORDER BY v.version DESC LIMIT 1) AS published_by,
       (SELECT COUNT(*) FROM rp_models m WHERE m.family_id = f.id) AS models,
-      f.minor, f.ver_at, vu.name AS ver_by_name
+      f.minor, f.ver_at, vu.name AS ver_by_name,
+      json_extract(CASE WHEN f.version > 0 THEN f.profile ELSE COALESCE(f.draft, f.profile) END, '$.size') AS size,
+      json_extract(CASE WHEN f.version > 0 THEN f.profile ELSE COALESCE(f.draft, f.profile) END, '$.ident') AS ident
      FROM rp_families f LEFT JOIN users u ON u.id = f.updated_by LEFT JOIN users vu ON vu.id = f.ver_by ORDER BY f.kind, f.name`).all();
   return json(req, { families: r.results });
 }
@@ -443,6 +489,17 @@ async function rpFiles(req, env, u, url) {
       WHERE f.rp_kind = ?
       ORDER BY f.created_at DESC LIMIT 500`).bind(kind, kind).all();
   let rows = r.results.map((f) => ({ ...f, zone: f.rp_kind && !f.device_id ? "upload" : ZONE_OF[f.pair_role] || "other" }));
+  if (kind === "pwrs") {                                   // PWRs: the key depends on the families / models -> work it out again while unknown
+    const miss = rows.filter((f) => !f.model_name).slice(0, 50);
+    const L = miss.length ? await pwrsLayouts(env) : [];
+    for (const f of miss) {
+      const d = await env.DB.prepare("SELECT data FROM files WHERE id = ?").bind(f.id).first();
+      const k = d ? await pwrsKey(env, bytesOf(d.data), L) : "";
+      if (k !== (f.rp_key || "")) { await env.DB.prepare("UPDATE files SET rp_key = ? WHERE id = ?").bind(k, f.id).run(); f.rp_key = k; }
+      const m = k ? await env.DB.prepare("SELECT name FROM rp_models WHERE kind = 'pwrs' AND key = ?").bind(k).first() : null;
+      f.model_name = m ? m.name : null;
+    }
+  }
   if (u.role === "service") rows = rows.filter((f) => f.zone === "service");
   return json(req, { files: rows });
 }
@@ -552,7 +609,7 @@ async function uploadFile(req, env, u, url) {
   const c = sumOf(data, preset);
   const kind = RP_KINDS.includes(url.searchParams.get("kind")) && !dev ? url.searchParams.get("kind") : "";   // R1: uploaded in the ADC / PWRs tab
   const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, user_id, created_at, rp_kind, rp_key) VALUES (?, ?, ?, ?, ?, ?, 'web', ?, ?, ?, ?, ?)")
-    .bind(name, data.length, data, preset, c.sum, c.ok, dev, u.id, now(), kind, adcKey(data)).run();
+    .bind(name, data.length, data, preset, c.sum, c.ok, dev, u.id, now(), kind, await rpKeyOf(env, kind, data)).run();
   return json(req, { ok: true, id: r.meta.last_row_id, name, preset, device_id: dev, rp_kind: kind });
 }
 async function fileBytes(req, env, id, u) {
@@ -662,7 +719,7 @@ async function devUpload(req, env, d, url) {
   const k = url.searchParams.get("kind");
   const kind = k === "adc" || k === "pwrs" ? k : "";                 // ADC page on the device = always in the ADC tab
   const r = await env.DB.prepare("INSERT INTO files (name, size, data, preset, sum, sum_ok, source, device_id, created_at, rp_key, rp_kind) VALUES (?, ?, ?, ?, ?, ?, 'device', ?, ?, ?, ?)")
-    .bind(name, data.length, data, preset, c.sum, c.ok, d.id, now(), adcKey(data), kind).run();
+    .bind(name, data.length, data, preset, c.sum, c.ok, d.id, now(), await rpKeyOf(env, kind, data), kind).run();
   return json(req, { ok: true, id: r.meta.last_row_id });
 }
 

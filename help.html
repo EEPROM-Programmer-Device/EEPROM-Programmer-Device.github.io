@@ -59,7 +59,10 @@
   <h3>ระบุรุ่นจากชิปอย่างไร</h3>
   <ul>
     <li><b>ADC</b>: อ่าน Main software stock no. (10 หลัก) จากชิป แล้วใช้ <b>5 หลักแรก</b> เป็น Model key เช่น stock <code>12345 67890</code> → key <code>12345</code></li>
-    <li><b>PWRs</b>: ใช้ EEPROM drawing no. ที่อยู่ก่อน checksum เช่น <code>HH0001234A</code> (ยังไม่เปิดใช้)</li>
+    <li><b>PWRs</b>: ใช้ EEPROM drawing no. ที่อยู่ข้าง checksum เช่น <code>HH0001234A</code> = "HH" + เลข 7 หลัก (3 ไบต์) + ตัวอักษร group (1 ไบต์: 1 = A, 2 = B … ข้าม I)
+      <br>ตำแหน่งต่างกันตามบอร์ด จึงลองทุกตระกูล PWRs: ไฟล์ขนาดเท่า <code>size</code> ของตระกูลและ checksum ที่ <code>ident.sum</code> ถูก → อ่านเบอร์ที่ <code>ident.dwg</code> / <code>ident.grp</code>
+      <br>จับคู่รุ่นด้วย<b>เลข 7 หลักเท่านั้น</b> (ตัวอักษรในชิปบางตัวไม่ตรงชื่อรุ่น) · checksum ถูกหลายตำแหน่งแต่ไม่ตรงรุ่นไหน = ไม่รู้รุ่น ให้เลือกรุ่นเองจาก dropdown
+      <br>ตระกูลที่ยังไม่มีวิธีถอด หน้ารายงานจะแสดงแค่ตารางรุ่นที่ระบุได้</li>
     <li>หน้ารายงานบอกค่าที่อ่านได้ที่บรรทัด <i>Read from the chip: stock no. … → model key …</i> ถ้าไม่รู้จักรุ่น ADMIN จะเห็นปุ่ม <b>+ Add this model</b></li>
   </ul>
 
@@ -113,6 +116,8 @@
   <div class="tblwrap"><table>
     <tr><th>ช่อง</th><th>ความหมาย</th><th>ตัวอย่าง</th></tr>
     <tr><td>size</td><td>ขนาดไฟล์ที่ใช้ได้ (ไบต์)</td><td><code>4096</code></td></tr>
+    <tr><td>ident</td><td>PWRs เท่านั้น: ตำแหน่ง checksum (2 ไบต์) / drawing no. (3 ไบต์) / group (1 ไบต์) ใช้ระบุรุ่น</td><td><code>{"sum": "0x100", "dwg": "0x0FC", "grp": "0x0FF"}</code></td></tr>
+    <tr><td>variants</td><td>ตัวย่อยของตระกูล (ดูหัวข้อ overrides)</td><td><code>{"RX-00AB1_1": {…}}</code></td></tr>
     <tr><td>log.points</td><td>จำนวนจุดของ log แต่ละช่อง (ก้อนละกี่ไบต์)</td><td><code>252</code></td></tr>
     <tr><td>log.count</td><td>address ที่เก็บ "บันทึกไปแล้วกี่จุด" จุดที่เกินจากนี้ถือว่ายังไม่มีข้อมูล</td><td><code>"0x0F00"</code></td></tr>
     <tr><td>log.days / perDay</td><td>จำนวนวันบนแกน X / จุดต่อวัน (ทุก 2 ชม. = 12)</td><td><code>21</code> / <code>12</code></td></tr>
@@ -136,24 +141,28 @@
   "humid":   { "addr": "0x300", "conv": "table",  "table": "humid", "name": "Humidity (%)" },
   "vmax":    { "addr": "0x400", "conv": "volt",   "name": "Max Voltage" }
 }</code></pre>
-  <p>ชื่อด้านซ้าย (เช่น <code>freezer</code>) คือ <b>id</b> ใช้อ้างใน graphs และในการซ่อน (<code>g0:freezer</code>) · <code>addr</code> = ไบต์แรกของ log ช่องนั้น (จุดที่ i อยู่ที่ addr + i) · <code>name</code> = ข้อความใน legend</p>
+  <p>ชื่อด้านซ้าย (เช่น <code>freezer</code>) คือ <b>id</b> ใช้อ้างใน graphs และในการซ่อน (<code>g0:freezer</code>) · <code>addr</code> = ไบต์แรกของ log ช่องนั้น (จุดที่ i อยู่ที่ addr + i) · <code>name</code> = ข้อความใน legend
+    · <code>div: 2</code> (ใส่ใน JSON) = 1 ไบต์ใช้ 2 จุด (บันทึกทุก 4 ชม. ในกราฟ 2 ชม.)</p>
   <div class="tblwrap"><table>
     <tr><th>conv</th><th>แปลงอย่างไร</th><th>ช่องเพิ่ม</th></tr>
     <tr><td>therm</td><td>อุณหภูมิ °C จากสูตรข้างบน (ไบต์ 00 หรือแปลงไม่ได้ = เส้นพุ่งออกนอกกราฟแบบ Excel)</td><td><code>sensor</code></td></tr>
     <tr><td>bit</td><td>0 / 1 ของบิตนั้น (ใช้กับสัญลักษณ์และ step)</td><td><code>bit</code> 0–7</td></tr>
     <tr><td>nibble</td><td>ครึ่งไบต์ บน (<code>hi: true</code>) หรือล่าง × <code>mul</code></td><td><code>hi</code>, <code>mul</code></td></tr>
+    <tr><td>field</td><td>บิต <code>bit</code> .. <code>bit</code>+<code>len</code>−1 ของไบต์ × <code>mul</code> + <code>add</code> (PWRs: ค่าตั้ง, เวลาเปิดประตู)</td><td><code>bit</code>, <code>len</code>, <code>mul</code>, <code>add</code></td></tr>
+    <tr><td>lin</td><td>ไบต์ × <code>mul</code> + <code>add</code> (PWRs: แรงดัน, ความชื้น)</td><td><code>mul</code>, <code>add</code></td></tr>
     <tr><td>table</td><td>ค่าจาก <code>tables[ชื่อ][ไบต์]</code></td><td><code>table</code></td></tr>
     <tr><td>volt</td><td>แรงดัน AC จากช่อง <code>volt</code></td><td></td></tr>
   </table></div>
 
   <h2 id="graphs">8. <code>graphs</code>: กราฟและรายการในกราฟ</h2>
-<pre><code>{ "title": "Temperature", "y": [-50, 50], "yStep": 10,
+<pre><code>{ "title": "Temperature", "y": [-50, 50], "yStep": 10, "yLabel": "Temperature (°C)",
   "levels": [ { "y": 0, "label": "100% Humidity", "color": "#F907E8", "dash": true } ],
   "items": [
     { "s": "freezer", "type": "line", "color": "#0066CC" },
     { "s": "f_door",  "type": "mark", "y": 18, "sym": "x", "color": "#ED7D31" },
     { "s": "h24",     "type": "step", "y0": 45, "y1": 46, "color": "#FF0000" }
   ] }</code></pre>
+  <p><code>yLabel</code> = ข้อความแกน Y แนวตั้งด้านซ้ายของกราฟนั้น (เว้นว่าง = ไม่แสดง) ตั้งแยกต่อกราฟ ส่วนข้อความแกน X ใช้ <code>log.label</code> ร่วมทุกกราฟ</p>
   <div class="tblwrap"><table>
     <tr><th>type</th><th>วาดอย่างไร</th><th>ช่องเพิ่ม</th></tr>
     <tr><td>line</td><td>เส้นตามค่า (คูณ <code>scale</code> บวก <code>offset</code> ได้)</td><td><code>scale</code>, <code>offset</code>, <code>width</code>, <code>beyond</code></td></tr>
@@ -166,8 +175,13 @@
   </table></div>
   <ul>
     <li><code>sym</code>: <code>x</code>, <code>plus</code>, <code>circle</code>, <code>square</code>, <code>triangle</code>, <code>diamond</code>, <code>dash</code>, <code>star</code></li>
+    <li><code>label</code> / <code>labelY</code> (ทุกชนิด): ป้ายด้านขวากราฟ ข้อความ + ความสูง ·
+      ไม่ใส่ = ค่าเดิมของชนิดนั้น (step / vacline: ชื่อ series ที่ y0, mark: ที่ y, markv: ที่ base, line / point / levelmap: ไม่มีป้าย)
+      · line / point / levelmap ถ้าใส่ <code>label</code> ต้องใส่ <code>labelY</code> ด้วย</li>
+    <li>ช่องที่ชนิดนั้นไม่ใช้ (เช่น <code>map</code> ในรายการชนิด point) ไม่มีผลกับกราฟ กล่องเช็คจะเตือน</li>
     <li><code>beyond</code>: ค่าที่ใช้กับจุดที่ยังไม่มีข้อมูล (ไม่ใส่ = นอกกราฟ, ใส่ <code>0</code> = วาดที่ 0 แบบ Excel)</li>
     <li>ชื่อแต่ละรายการบนขวาของกราฟ = <code>name</code> ของ series หรือ <code>label</code> ของ level</li>
+    <li>level <code>"line": false</code> = ป้ายอย่างเดียวไม่มีเส้น (หน้าแก้ตระกูล: ช่อง Line ไม่ติ๊ก)</li>
   </ul>
 
   <h2 id="tables">9. ตารางในรายงาน</h2>
@@ -177,6 +191,9 @@
     <tr><td>history</td><td>Failure 4 ครั้ง: <code>code</code> = address รหัส error, <code>days</code> = address วันที่ผ่านมา, <code>names</code> = รหัส (hex) → ชื่อ</td></tr>
     <tr><td>counters</td><td>ตัวนับ 2 ไบต์: <code>name</code>, <code>addr</code>, <code>mul</code> (คูณ), <code>unit</code></td></tr>
     <tr><td>errors</td><td>ตาราง Passed days &amp; total frequency: <code>first</code> / <code>last</code> / <code>count</code> = address เริ่ม (แถวละ 2 ไบต์), <code>names</code> = ชื่อเรียงตามลำดับในชิป</td></tr>
+    <tr><td>grids</td><td>ตารางทั่วไป (PWRs): <code>title</code>, <code>page</code> (1 = หน้าแรก, 3 = หน้าท้าย), <code>cols</code> หัวคอลัมน์,
+      <code>rows</code> [{<code>name</code>, <code>cells</code> = address ของทุกช่องในแถว, <code>size</code> 2 = word, <code>bit</code> / <code>len</code>, <code>mul</code>, <code>add</code>, <code>unit</code>, <code>code</code>}],
+      <code>colSpec</code> = ค่าเฉพาะคอลัมน์ (ทับค่าของแถว) · <code>code</code> = ชื่อตารางใน <code>codes</code> {"ชื่อ": {"ค่า": "ข้อความ"}} แสดง "ข้อความ (ค่า)" · แก้ในแท็บ JSON</td></tr>
     <tr><td>cooling</td><td>เวลาทำความเย็นรายวัน: <code>f</code> / <code>r</code> = address วันที่ 1 ของแต่ละ valve (วันละ 4 ไบต์ = 4 ช่วงรอบ), <code>ranges</code> ชื่อช่วงรอบ, <code>mul</code>, <code>unit</code>, <code>days</code></td></tr>
   </table></div>
 
@@ -188,6 +205,7 @@
     <tr><td><code>g0:lv:100% Humidity</code></td><td>เส้นระดับที่มี label นั้นในกราฟ 1</td></tr>
     <tr><td><code>cnt:Valve operation times</code></td><td>แถวตัวนับชื่อนั้น</td></tr>
     <tr><td><code>err:Flap Fan Error</code></td><td>แถว error ชื่อนั้น</td></tr>
+    <tr><td><code>row:Status:Mode</code></td><td>แถว <code>Mode</code> ในตาราง grids ชื่อ <code>Status</code> (ใส่ใน JSON)</td></tr>
     <tr><td><code>cool:R</code></td><td>คอลัมน์ R valve ในตาราง Cooling</td></tr>
   </table></div>
 <pre><code>"overrides": {
@@ -195,6 +213,13 @@
   "series": { "ambient": { "sensor": "TC2" } },        // รุ่นนี้ใช้เซนเซอร์ ambient คนละตัว
   "volt":   { "vs": 3.3, "ratio": 0.006666667 }        // บอร์ด 3.3 V
 }</code></pre>
+  <h3>ตัวย่อย (variant)</h3>
+  <p>ตระกูลหนึ่งมี software หลายตัวที่ถอดต่างกันเล็กน้อยได้ (เช่น <code>RX-00AB1</code> กับ <code>RX-00AB1_1</code>) · ใส่ความต่างไว้ที่ตระกูลครั้งเดียว แล้วรุ่นบอกแค่ว่าเป็นตัวไหน:</p>
+<pre><code>// profile ของตระกูล
+"variants": { "RX-00AB1": {}, "RX-00AB1_1": { "hide": ["g0:vacuum"], "series": { "ambient": { "sensor": "TC2" } } } }
+// overrides ของรุ่น
+"overrides": { "variant": "RX-00AB1_1" }</code></pre>
+  <p>ลำดับรวม: ตระกูล → ตัวย่อยของรุ่น → overrides ของรุ่นเอง (ตัวหลังชนะ) · หน้าต่าง Edit model มีช่อง <b>Variant</b> เมื่อตระกูลมี <code>variants</code></p>
   <p><code>series</code> / <code>volt</code> / ช่องอื่น จะ<b>รวมทับ</b>ค่าของตระกูลทีละช่อง (ส่วนที่ไม่ได้เขียนใช้ของตระกูล) · ในหน้าต่าง Edit model: <code>sensor</code> / <code>volt</code> แก้ผ่านฟอร์ม, ที่เหลืออยู่ในช่อง <i>Other changes (JSON)</i> (ในรายการรุ่นจะมีป้าย <i>+ sensor / volt</i>)</p>
 
   <h2 id="check">11. เช็คก่อน Publish</h2>
@@ -215,7 +240,8 @@
     <tr><td>Sensors</td><td>ค่าเทอร์มิสเตอร์ T0 / B / R0 / R pair · เปลี่ยนชื่อเซนเซอร์ = เปลี่ยนใน Series ให้ด้วย</td></tr>
     <tr><td>Series</td><td>ID, ชื่อ, address, วิธีแปลง (ช่องที่ไม่ใช้กับวิธีนั้นจะจาง) · เปลี่ยน ID = เปลี่ยนในกราฟให้ด้วย</td></tr>
     <tr><td>Graphs</td><td>เลือกกราฟ → หัวข้อ, แกน Y, เส้นระดับ, รายการ (series, ชนิด, สี, สัญลักษณ์, y / y0 / y1 / base / beyond) เรียงลำดับด้วย ↑ ↓ ·
-      ปุ่ม <b>More…</b> = width, scale, offset, series "on" (vacline), ตาราง level map (แถวละ <code>ค่า | y | label</code>)</td></tr>
+      ปุ่ม <b>More…</b> แสดงเฉพาะช่องที่ชนิดนั้นใช้: Label at right + Label y (ทุกชนิด), width (line / levelmap / vacline), scale + offset (line), series "on" (vacline),
+      ตาราง level map (levelmap, แถวละ <code>ค่า | y | label</code>) · มีค่าค้างในช่องที่ชนิดนั้นไม่ใช้ = มีช่องติ๊ก "Clear …" ให้ล้าง</td></tr>
     <tr><td>Tables</td><td>Software, Counters, History (รหัส failure), Error table, Cooling · ส่วนที่ไม่มีกด + Add section / Remove section</td></tr>
     <tr><td>JSON</td><td>ร่างทั้งหมดเป็น JSON (รวมตาราง lookup เช่น humidity) · Apply JSON = แทนร่างด้วยข้อความนี้</td></tr>
   </table></div>
