@@ -223,6 +223,11 @@ async function ensureSchema(env) {
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS rp_mdraft_fam ON rp_model_drafts(family_id)").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS rp_mdraft_kind ON rp_model_drafts(kind, key)").run();
   await addColumn(env, "ALTER TABLE rp_requests ADD COLUMN models TEXT");     // family Publish: model ops sent with it (NULL = none)
+  await addColumn(env, "ALTER TABLE devices ADD COLUMN hw TEXT NOT NULL DEFAULT ''");   // (2026-12-09) hardware, e.g. ESP32-S3-2.8-V1
+  // (2026-12-09) PWRs WRITE on a device: master written to 0..SUM+1 (trace + log kept) -> history on the device page
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pwrs_writes (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL,
+    key TEXT NOT NULL, model_name TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS pwrs_writes_dev ON pwrs_writes(device_id, created_at)").run();
   await env.DB.prepare(`DELETE FROM rp_stage WHERE created_at < ? AND stage NOT IN
       (SELECT json_extract(op, '$.master.stage') FROM rp_model_drafts WHERE json_extract(op, '$.master.stage') IS NOT NULL)`)
     .bind(now() - RP_STAGE_S).run();   // never sent / waited too long (a draft still using it keeps it)
@@ -1054,7 +1059,7 @@ async function rpImport(req, env, u, url) {
 // ---------- routes: devices (web) ----------
 async function listDevices(req, env, u) {
   const r = await env.DB.prepare(
-    `SELECT d.id, d.name, d.fw, d.paired_at, d.last_seen, u.name AS paired_by_name, u.email AS paired_by_email,
+    `SELECT d.id, d.name, d.fw, d.hw, d.paired_at, d.last_seen, u.name AS paired_by_name, u.email AS paired_by_email,
             (SELECT COUNT(*) FROM jobs j WHERE j.device_id = d.id AND j.status = 'pending') AS pending
        FROM devices d LEFT JOIN users u ON u.id = d.paired_by ${u.role === "service" ? `WHERE d.id IN (${SVC_DEVS})` : ""}
       ORDER BY d.name, d.id`).all();
@@ -1202,7 +1207,9 @@ async function devPoll(req, env, d, url) {
     await env.DB.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").bind(t, d.id).run();
   const fw = String(url.searchParams.get("fw") || "").slice(0, 20);     // device flashed with new firmware: write only when it differs
   if (fw && fw !== d.fw) await env.DB.prepare("UPDATE devices SET fw = ? WHERE id = ?").bind(fw, d.id).run();
-  if ((fw && fw !== d.fw) || t - d.last_seen > ONLINE_S) await metaBump(env, "data");   // came online / new firmware: open pages reload
+  const hw = String(url.searchParams.get("hw") || "").slice(0, 32);     // hardware (V1 / V2 boards can't share firmware)
+  if (hw && hw !== (d.hw || "")) await env.DB.prepare("UPDATE devices SET hw = ? WHERE id = ?").bind(hw, d.id).run();
+  if ((fw && fw !== d.fw) || (hw && hw !== (d.hw || "")) || t - d.last_seen > ONLINE_S) await metaBump(env, "data");   // came online / new firmware: open pages reload
   // (going offline is no event: the web works it out from last_seen itself)
   const j = await env.DB.prepare(
     `SELECT j.id, j.kind, j.file_id, f.name, f.size, f.preset FROM jobs j JOIN files f ON f.id = j.file_id
@@ -1234,6 +1241,50 @@ async function devUpload(req, env, d, url) {
 }
 
 // report profiles (R1): every role reads (needed to draw a report), super / admin change
+/* (2026-12-09) PWRs WRITE from the device: it sends what it read from the chip, the Worker finds the model the same way
+   the PWRs tab does (checksum + drawing no. of every PWRs layout), the device then downloads the master of that model
+   and writes only 0..SUM+1 (settings + checksum), keeping the board's traceability and log. Unknown model = no write */
+const RP_LIVE_F = "CASE WHEN f.version > 0 THEN f.profile ELSE COALESCE(f.draft, f.profile) END";
+async function devPwrsIdentify(req, env, d) {
+  const data = await readBytes(req);
+  if (!data) return fail(req, 400, "bad_size");
+  const c = pwrsRead(data, await pwrsLayouts(env));
+  for (const x of c) {
+    const m = await env.DB.prepare(
+      `SELECT m.id, m.key, m.name, f.name AS software, f.grp, json_extract(${RP_LIVE_F}, '$.size') AS size,
+              json_extract(${RP_LIVE_F}, '$.ident.sum') AS sum, x.size AS msize
+         FROM rp_models m JOIN rp_families f ON f.id = m.family_id LEFT JOIN rp_masters x ON x.model_id = m.id
+        WHERE m.kind = 'pwrs' AND m.key >= ? AND m.key < ? LIMIT 1`).bind(x.num, x.num + "~").first();
+    if (!m) continue;
+    const out = { key: m.key, chip_key: x.key, name: m.name, software: m.software, series: m.grp || "", size: Number(m.size) || 0, sum: hexN(m.sum) };
+    if (!m.msize) return json(req, { ...out, error: "no_master" }, 404);
+    if (!out.size || !Number.isInteger(out.sum)) return json(req, { ...out, error: "no_layout" }, 404);
+    return json(req, { ...out, master: true });
+  }
+  return json(req, { error: "unknown_model", chip_key: c.length && c.fits === 1 ? c[0].key : "" }, 404);
+}
+async function devPwrsMaster(req, env, key) {
+  const x = await env.DB.prepare(`SELECT x.data FROM rp_models m JOIN rp_masters x ON x.model_id = m.id
+     WHERE m.kind = 'pwrs' AND m.key = ?`).bind(key).first();
+  if (!x) return fail(req, 404, "no_master");
+  return new Response(bytesOf(x.data), { headers: { ...cors(req), "Content-Type": "application/octet-stream" } });
+}
+async function devPwrsResult(req, env, d) {
+  const b = await body(req);
+  const key = String(b.key || "").trim().toUpperCase().slice(0, 20);
+  if (!key) return fail(req, 400, "bad_request");
+  const m = await env.DB.prepare("SELECT name FROM rp_models WHERE kind = 'pwrs' AND key = ?").bind(key).first();
+  await env.DB.prepare("INSERT INTO pwrs_writes (device_id, key, model_name, ok, note, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(d.id, key, m ? m.name : "", b.ok ? 1 : 0, String(b.note || "").slice(0, 120), now()).run();
+  return json(req, { ok: true });
+}
+async function listPwrsWrites(req, env, u, id) {
+  if (u.role === "service" && !(await env.DB.prepare(`SELECT 1 FROM devices WHERE id = ? AND id IN (${SVC_DEVS})`).bind(id).first()))
+    return fail(req, 404, "not_found");
+  const r = await env.DB.prepare("SELECT key, model_name, ok, note, created_at FROM pwrs_writes WHERE device_id = ? ORDER BY created_at DESC LIMIT 100").bind(id).all();
+  return json(req, { writes: r.results });
+}
+
 async function rpRoute(req, env, u, url, p, M) {
   let m;
   if (p === "/api/rp/families" && M === "GET") return rpFamilies(req, env);
@@ -1273,7 +1324,7 @@ async function rpRoute(req, env, u, url, p, M) {
 // ---------- router ----------
 /* "data" counter (2026-12-08, D1 free tier): +1 after every change (web or device; not login, pairing codes or polls).
    Open pages ask GET /api/sync every 10 s (reads only the counters) and reload their lists only when it moved */
-const NO_BUMP = new Set(["/api/login", "/api/register", "/api/password", "/dev/pair/start", "/dev/pair/check", "/dev/poll",
+const NO_BUMP = new Set(["/api/login", "/api/register", "/api/password", "/dev/pair/start", "/dev/pair/check", "/dev/poll", "/dev/pwrs/identify",
   "/api/rp/stage"]);                                     // staged master files change nothing others see until the request is sent
 async function route(req, env) {
   const res = await route0(req, env);
@@ -1364,6 +1415,9 @@ async function route0(req, env) {
         if (p === "/dev/files" && M === "POST") return devUpload(req, env, d, url);
         if ((m = p.match(/^\/dev\/files\/(\d+)$/)) && M === "GET") return devFile(req, env, d, Number(m[1]));
         if ((m = p.match(/^\/dev\/jobs\/(\d+)$/)) && M === "POST") return devJob(req, env, d, Number(m[1]));
+        if (p === "/dev/pwrs/identify" && M === "POST") return devPwrsIdentify(req, env, d);
+        if ((m = p.match(/^\/dev\/pwrs\/master\/([A-Z0-9]+)$/)) && M === "GET") return devPwrsMaster(req, env, m[1]);
+        if (p === "/dev/pwrs/result" && M === "POST") return devPwrsResult(req, env, d);
         return fail(req, 404, "no_route");
       }
 
@@ -1384,6 +1438,7 @@ async function route0(req, env) {
       if (p === "/api/files" && M === "GET") return listFiles(req, env, u);
       if ((m = p.match(/^\/api\/files\/(\d+)$/)) && M === "GET") return fileBytes(req, env, Number(m[1]), u);
       if (p === "/api/jobs" && M === "GET") return listJobs(req, env, u);
+      if ((m = p.match(/^\/api\/devices\/([A-Z0-9-]+)\/pwrs$/)) && M === "GET") return listPwrsWrites(req, env, u, m[1]);
 
       // report profiles (R1): every role reads (needed to draw a report), super / admin change
       if (p.startsWith("/api/rp/")) {

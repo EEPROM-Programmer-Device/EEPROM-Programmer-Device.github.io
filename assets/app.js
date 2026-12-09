@@ -491,6 +491,7 @@ async function loadDevices() {
       <div class="dev-id">${esc(d.id)}</div>
       <dl class="kv">
         <dt>Last seen</dt><dd>${esc(ago(d.last_seen))}</dd>
+        <dt>Device</dt><dd>${esc(d.hw || "-")}</dd>
         <dt>Firmware</dt><dd>${esc(d.fw || "-")}</dd>
         <dt>Files</dt><dd>${nf(count(d.id))}</dd>
         <dt>Waiting</dt><dd>${d.pending ? `<span class="pill amber">${d.pending} file${d.pending > 1 ? "s" : ""} to accept</span>` : "nothing"}</dd>
@@ -551,8 +552,14 @@ $("#f-pair").code.addEventListener("input", (ev) => { ev.target.value = ev.targe
 
 // ---------- one device (W4) ----------
 async function loadDevice() {
-  const [dr, fr, jr] = await Promise.all([api("/api/devices"), api("/api/files"), api("/api/jobs")]);
+  const [dr, fr, jr, pw] = await Promise.all([api("/api/devices"), api("/api/files"), api("/api/jobs"),
+    api("/api/devices/" + encodeURIComponent(devId) + "/pwrs").catch(() => ({ writes: [] }))]);
   devices = dr.devices; files = fr.files; jobs = jr.jobs;
+  $("#dv-pwrs").innerHTML = pw.writes.length ? pw.writes.map((w) => `<tr>
+      <td class="mono">${esc(w.key)}</td><td>${esc(w.model_name || "-")}</td>
+      <td class="c"><span class="pill ${w.ok ? "green" : "red"}">${w.ok ? "written" : "failed"}</span></td>
+      <td class="small">${esc(w.note || "")}</td><td class="c small">${esc(when(w.created_at))}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="empty">No PWRs written by this device yet.</td></tr>`;
   const d = devices.find((x) => x.id === devId);
   $("#dv-name").textContent = d ? d.name : devLabel(devId);
   const st = $("#dv-state");
@@ -561,6 +568,7 @@ async function loadDevice() {
   $("#dv-id").textContent = devId;
   $("#dv-kv").innerHTML = d ? `
       <dt>Last seen</dt><dd>${esc(ago(d.last_seen))}</dd>
+      <dt>Device</dt><dd>${esc(d.hw || "-")}${d.hw ? "" : ' <span class="small muted">(old firmware)</span>'}</dd>
       <dt>Firmware</dt><dd>${esc(d.fw || "-")}</dd>
       <dt>Paired by</dt><dd>${esc(d.paired_by_name || d.paired_by_email || "-")} · ${esc(when(d.paired_at))}</dd>
       <dt>Waiting</dt><dd>${d.pending ? `<span class="pill amber">${d.pending} file${d.pending > 1 ? "s" : ""} to accept</span>` : "nothing"}</dd>`
