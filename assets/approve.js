@@ -51,9 +51,20 @@ const rqDone = (r, what) => toast(r.applied ? `${what}: done (no approval, overr
 async function rqPublish(fam, nModels, warn = 0) {        // true = request sent / published
   const users = await rqApprovers();
   let res = null;
-  const p = ask("Publish family", `<p><b>${esc(fam.name)}</b> becomes <b>v${(fam.version || 0) + 1}.0</b> once every approver says yes.</p>
-    <p class="muted">Every report of its ${nModels} model(s) uses it from then on (also files read before). Until then the draft is locked.${warn ? ` ${warn} warning(s) remain.` : ""}</p>
-    ${rqFields(users, "this version")}<p id="dlg-msg" class="msg"></p>`,
+  /* (2026-12-09) one request = graph draft (if any) + every model change waiting in this family */
+  const graph = fam.has_draft !== undefined ? !!fam.has_draft : !!fam.draft;
+  const ops = (RP.drafts || []).filter((d) => d.family_id === fam.id).map((d) => d.op);
+  const ver = graph ? `v${(fam.version || 0) + 1}.0` : fam.version ? `v${fam.version}.${(fam.minor || 0) + 1}` : "still a draft (never published)";
+  const cnt = (k) => ops.filter((o) => o.op === k).length, nm = ops.filter((o) => o.master).length;
+  const sum = [graph ? "graphs / EEPROM map (draft)" : "", cnt("edit") ? cnt("edit") + " model(s) edited" : "", cnt("add") ? cnt("add") + " added" : "",
+    cnt("delete") ? cnt("delete") + " deleted" : "", nm ? nm + " master .bin change(s)" : ""].filter(Boolean).join(" · ");
+  const p = ask("Publish " + fam.name, `<p><b>${esc(fam.name)}</b> → <b>${ver}</b> once every approver says yes.</p>
+    <p>${esc(sum || "nothing to send")}</p>
+    ${ops.length ? `<div class="table-wrap rq-diff"><table class="tbl"><thead><tr><th>Change</th><th>Model key</th><th>Name</th><th>By</th></tr></thead><tbody>
+      ${(RP.drafts || []).filter((d) => d.family_id === fam.id).map((d) => `<tr><td>${rqOpName(d.op)}</td><td class="mono">${esc(d.key)}</td>
+        <td>${esc(d.op.name || (d.op.old || {}).name || "")}</td><td class="small">${esc(d.user_name || "-")}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <p class="muted">Reports use the changes only after approval. Until then ${esc(fam.name)} and its waiting changes are locked.${warn ? ` ${warn} warning(s) remain.` : ""}</p>
+    ${rqFields(users, "these changes")}<p id="dlg-msg" class="msg"></p>`,
     { ok: "Send", onOk: async (f) => {
       const s = rqRead(f);
       if (typeof s === "string") return s;
@@ -69,7 +80,13 @@ async function rqPublish(fam, nModels, warn = 0) {        // true = request sent
 }
 
 /* ---------- list in the ADC / PWRs settings ---------- */
-const rqTitle = (q) => q.type === "family" ? `Publish <b>${esc(q.family_name || "?")}</b>`
+const rqOpName = (o) => ({ add: "New", edit: "Edit", delete: "Delete" }[o.op] || o.op) + (o.master ? (o.master === "delete" ? " · master removed" : " · new master") : "");
+const rqSum = (q) => {                                     // "graphs · 3 edited · 1 new · 2 masters"
+  const ops = q.ops || [], c = (k) => ops.filter((o) => o.op === k).length, nm = ops.filter((o) => o.master).length;
+  return [q.graph ? "graphs" : "", c("edit") ? c("edit") + " edited" : "", c("add") ? c("add") + " new" : "", c("delete") ? c("delete") + " deleted" : "",
+    nm ? nm + " master" + (nm > 1 ? "s" : "") : ""].filter(Boolean).join(" · ");
+};
+const rqTitle = (q) => q.type === "family" ? `Publish <b>${esc(q.family_name || "?")}</b>${rqSum(q) ? ` <span class="small muted">${esc(rqSum(q))}</span>` : ""}`
   : q.ops && q.ops.length === 1 ? `${{ add: "Add", edit: "Edit", delete: "Delete" }[q.ops[0].op]} model <span class="mono">${esc(q.ops[0].key)}</span>${q.ops[0].name ? " · " + esc(q.ops[0].name) : ""}`
   : `Models: ${q.ops ? q.ops.length : "?"} changes`;
 const rqWho = (q) => q.override ? `<span class="pill violet" title="${esc(q.reason)}">override · ${esc(q.done_by_name || "")}</span>`
@@ -81,6 +98,7 @@ async function rqLoad() {
   const wait = RQ.list.filter((q) => q.status === "pending"), done = RQ.list.filter((q) => q.status !== "pending");
   const forMe = wait.filter((q) => q.reviews.some((w) => w.user_id === RQ.me && w.decision === "pending")).length;
   $("#rq-count").textContent = wait.length ? `${wait.length} waiting${forMe ? `, ${forMe} for you` : ""}` : "nothing waiting";
+  $("#rq-count-wait").textContent = wait.length ? `${wait.length}${forMe ? `, ${forMe} for you` : ""}` : "";
   const row = (q) => {
     const mine = q.reviews.some((w) => w.user_id === RQ.me && w.decision === "pending") && q.status === "pending";
     const st = RQ_ST[q.status] || ["grey", q.status];
@@ -90,12 +108,12 @@ async function rqLoad() {
       <td class="c"><span class="pill ${st[0]}">${st[1]}</span>${q.done_at ? `<div class="small muted">${esc(when(q.done_at))}</div>` : ""}</td>
       <td class="act"><button class="btn sm${mine ? " primary" : ""}" data-rqopen="${q.id}" type="button">${mine ? "Review" : "Open"}</button></td></tr>`;
   };
-  $("#rq-rows").innerHTML = (wait.length ? wait.map(row).join("") : '<tr><td colspan="5" class="empty">Nothing waiting for approval.</td></tr>') +
-    (done.length ? `<tr class="rq-sep"><td colspan="5">Done (last ${done.length})</td></tr>` + done.map(row).join("") : "");
+  $("#rq-rows").innerHTML = wait.length ? wait.map(row).join("") : '<tr><td colspan="5" class="empty">Nothing waiting for approval.</td></tr>';
+  $("#rq-rows-done").innerHTML = done.length ? done.map(row).join("") : '<tr><td colspan="5" class="empty">Nothing finished yet.</td></tr>';
 }
 /* what is locked: family drafts with a waiting Publish, model keys in a waiting request */
 const rqFamWaiting = (fid) => RQ.list.find((q) => q.status === "pending" && q.type === "family" && q.family_id === fid);
-const rqModelWaiting = (m) => RQ.list.find((q) => q.status === "pending" && q.type === "models" && (q.ops || []).some((o) => o.key === m.key));
+const rqModelWaiting = (m) => RQ.list.find((q) => q.status === "pending" && (q.ops || []).some((o) => o.key === m.key || (o.id && o.id === m.id)));
 
 async function rqBadges() {                               // number on the ADC / PWRs tabs = waiting for my answer
   if (!canManage()) return;
@@ -131,9 +149,9 @@ function rqDiffTable(d) {
     <tbody>${d.slice(0, 400).map(([p, a, b]) => `<tr><td class="mono small">${esc(p)}</td><td class="small">${rqVal(a)}</td><td class="small">${rqVal(b)}</td></tr>`).join("")}</tbody></table></div>
     ${d.length > 400 ? `<p class="muted small">Only the first 400 differences are shown.</p>` : ""}`;
 }
-function rqOpsTable(q) {
+function rqOpsTable(ops) {
   const famName = (id) => (RP.families.find((f) => f.id === id) || {}).name || "?";
-  return q.data.map((o) => {
+  return ops.map((o) => {
     const ov = (t) => { try { return JSON.parse(t || "{}"); } catch { return {}; } };
     const before = o.old ? { key: o.old.key, name: o.old.name, family: famName(o.old.family_id), overrides: ov(o.old.overrides) } : {};
     const after = o.op === "delete" ? {} : { key: o.key, name: o.name, family: famName(o.family_id), overrides: ov(o.overrides) };
@@ -154,14 +172,15 @@ async function rqOpen(id) {
   const pending = q.status === "pending", canVote = pending && mineRv && mineRv.decision === "pending";
   const st = RQ_ST[q.status] || ["grey", q.status];
   const fam = q.type === "family" ? RP.families.find((f) => f.id === q.family_id) : null;
-  const body = `<p>${rqTitle({ ...q, ops: q.type === "models" ? q.data : null })} · sent by <b>${esc(q.user_name || "?")}</b>, ${esc(when(q.created_at))}
+  const ops = q.type === "models" ? q.data : q.models || [];
+  const body = `<p>${rqTitle({ ...q, ops, graph: q.type === "family" && !!q.data })} · sent by <b>${esc(q.user_name || "?")}</b>, ${esc(when(q.created_at))}
       · <span class="pill ${st[0]}">${st[1]}</span></p>
     ${q.note ? `<p class="rq-note">${esc(q.note)}</p>` : ""}
     <p class="small">${q.override ? `Override: ${esc(q.reason)}` : "Approvers: " + q.reviews.map((w) => `<span class="rq-rv ${w.decision}">${w.decision === "approved" ? "✓" : w.decision === "rejected" ? "✗" : "…"} ${esc(w.name || "?")}</span>${w.comment ? ` <span class="muted">“${esc(w.comment)}”</span>` : ""}`).join(" · ")}</p>
-    ${q.type === "family" ? `<h4 class="fe-h">What changes <span class="hint">published v${q.version || 0} → this version</span></h4>${rqDiffTable(rqDiff(q.live || {}, q.data))}
+    ${q.type === "family" && q.data ? `<h4 class="fe-h">Graphs / EEPROM map <span class="hint">published v${q.version || 0} → this version</span></h4>${rqDiffTable(rqDiff(q.live || {}, q.data))}
       <h4 class="fe-h">Preview</h4><div class="rq-prow"><select id="rq-pfile"><option value="">Loading files…</option></select><select id="rq-pmodel"></select></div>
-      <p id="rq-pmsg" class="msg"></p><div id="rq-prev" class="rq-prev"></div>`
-      : rqOpsTable(q)}
+      <p id="rq-pmsg" class="msg"></p><div id="rq-prev" class="rq-prev"></div>` : ""}
+    ${ops.length ? (q.type === "family" ? `<h4 class="fe-h">Models of ${esc(q.family_name || "")} <span class="hint">${ops.length} change(s)</span></h4>` : "") + rqOpsTable(ops) : ""}
     ${pending ? `<div class="rq-act">
       ${canVote ? `<label class="form">Comment <span class="hint">needed to Reject</span><input id="rq-comment" maxlength="500"></label>
         <button type="button" class="btn primary" data-rqdo="approve">Approve</button><button type="button" class="btn danger" data-rqdo="reject">Reject</button>` : ""}
@@ -170,7 +189,7 @@ async function rqOpen(id) {
     </div><p id="rq-msg" class="msg"></p>` : ""}`;
   const p = ask(`Request #${q.id}`, body, { ok: "Close", cancel: false });
   $("#dlg").classList.add("dlg-wide", "dlg-xwide");
-  if (q.type === "family") rqPrevInit(q, fam).catch((e) => msg($("#rq-pmsg"), errText(e), "err"));
+  if (q.type === "family" && q.data) rqPrevInit(q, fam).catch((e) => msg($("#rq-pmsg"), errText(e), "err"));
   const onDo = async (ev) => {
     const b = ev.target.closest("button[data-rqdo]"); if (!b) return;
     const m = $("#rq-msg"), act = b.dataset.rqdo;

@@ -9,8 +9,21 @@ const RP_KIND_NAME = { adc: "ADC", pwrs: "PWRs" };
 async function rpLoadLists(force) {
   if (RP.models && !force) return;
   const [m, f] = await Promise.all([api("/api/rp/models"), api("/api/rp/families")]);
-  RP.models = m.models; RP.families = f.families; RP.prof = {};
+  RP.models = m.models; RP.drafts = m.drafts || []; RP.families = f.families; RP.prof = {};
 }
+/* (2026-12-09) model changes wait as drafts of their family until Publish: the model as it will be, for the list and the dialogs */
+const rpOv = (t) => { try { return typeof t === "string" ? JSON.parse(t || "{}") : t || {}; } catch { return {}; } };
+function rpDraftView(d) {                                // draft -> model-like object (dialog values)
+  const o = d.op, live = o.id ? RP.models.find((x) => x.id === o.id) || {} : {};
+  if (o.op === "delete") return { ...live, draft: d };
+  return { ...live, id: o.id, kind: o.kind, key: o.key, name: o.name, family_id: o.family_id, overrides: rpOv(o.overrides), draft: d,
+    master_size: o.master === "delete" ? 0 : o.master && o.master.size ? o.master.size : live.master_size,
+    master_new: o.master && o.master.stage ? o.master : null, master_del: o.master === "delete" };
+}
+const rpSavedNote = (r, fid) => {
+  const f = RP.families.find((x) => x.id === fid);
+  toast(r.draft ? `Saved. Press Publish on ${f ? f.name : "the family"} to send it for approval` : "No change left: the waiting change is removed");
+};
 async function rpFamilyProfile(id) {
   if (!RP.prof[id]) RP.prof[id] = (await api("/api/rp/families/" + id)).family;
   return RP.prof[id];
@@ -616,8 +629,10 @@ async function rpAdminList() {
   const modsOf = (fid) => RP.models.filter((m) => m.kind === RP.kind && m.family_id === fid);
   const hidN = (m) => ((m.overrides || {}).hide || []).length;
   $("#rp-famcol").textContent = pw ? "Series / software" : "Family";
+  const draftOf = (m) => RP.drafts.find((d) => d.model_id === m.id);
   const famRows = (f, shown) => {
-    const mods = modsOf(f.id), open = RP.open.has(f.id);
+    const mods = modsOf(f.id), open = RP.open.has(f.id), adds = RP.drafts.filter((d) => !d.model_id && d.family_id === f.id);
+    const nd = RP.drafts.filter((d) => d.family_id === f.id).length, waitF = rqFamWaiting(f.id);
     const mrow = pw
       ? (m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td><td class="mono">${esc(rpComp(m) || "-")}</td>
         <td class="small">${m.master_size ? `<button class="btn sm${m.master_sum && !m.master_sum_ok ? " rp-msum-ng" : ""}" data-rpmdl="${m.id}" type="button"
@@ -630,15 +645,25 @@ async function rpAdminList() {
     return `<tr class="rp-fam${open ? " open" : ""}${pw ? " rp-soft" : ""}" data-fam="${f.id}" ${shown ? "" : "hidden"}>
       <td class="name"><span class="rp-caret">▸</span> ${esc(f.name)}</td>
       <td class="c">${mods.length}</td>
-      <td class="c">${f.version ? rpFamVer(f) : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
+      <td class="c">${f.version ? rpFamVer(f) : "-"}</td><td class="c">${[f.has_draft ? '<span class="pill amber">graphs</span>' : "", nd ? `<span class="pill amber">${nd} model${nd > 1 ? "s" : ""}</span>` : ""].join(" ") || "-"}</td>
       <td class="c small">${esc(f.updated_by_name || "-")}</td>
-      <td class="act"><a class="btn sm" href="#family-${f.id}">Edit</a>${rqFamWaiting(f.id) ? `<button class="btn sm" data-rqopen="${rqFamWaiting(f.id).id}" type="button" title="Publish is waiting for approval: the draft is locked">⏳ Waiting</button>`
-        : f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish…</button>` : ""}</td></tr>
+      <td class="act"><a class="btn sm" href="#family-${f.id}">Edit</a>${waitF ? `<button class="btn sm" data-rqopen="${waitF.id}" type="button" title="Publish is waiting for approval: the family and its waiting changes are locked">⏳ Waiting</button>`
+        : f.has_draft || nd ? `<button class="btn sm primary" data-rppub="${f.id}" type="button" title="Send the graph draft and the waiting model changes for approval">Publish${nd + (f.has_draft ? 1 : 0) > 1 || nd ? ` (${nd + (f.has_draft ? 1 : 0)})` : ""}…</button>` : ""}</td></tr>
     <tr class="rp-sub" ${open && shown ? "" : "hidden"}><td colspan="6"><table class="rp-mtbl">
       <thead><tr><th>Model key</th><th>Name</th>${pw ? "<th>Compressor</th><th>Master .bin</th>" : "<th>Hidden on report</th>"}<th>Updated by</th><th></th></tr></thead>
-      <tbody>${mods.map((m) => `${mrow(m)}
-        <td class="act">${rqModelWaiting(m) ? `<button class="btn sm" data-rqopen="${rqModelWaiting(m).id}" type="button" title="A change of this model is waiting for approval">⏳ Waiting</button>`
-          : `<button class="btn sm" data-rpmed="${m.id}" type="button">Edit</button><button class="btn sm danger" data-rpmdel="${m.id}" type="button">Delete…</button>`}</td></tr>`).join("")
+      <tbody>${mods.map((m) => {
+          const d = draftOf(m), v = d ? rpDraftView(d) : m, w = rqModelWaiting(m);
+          const tag = d ? ` <span class="pill amber" title="Saved by ${esc(d.user_name || "?")}: waits for Publish">${d.op.op === "delete" ? "delete" : "edited"}</span>` : "";
+          const moved = d && d.op.op === "edit" && d.op.family_id !== f.id ? ` <span class="small muted">→ ${esc((RP.families.find((x) => x.id === d.op.family_id) || {}).name || "?")}</span>` : "";
+          return `${mrow(v).replace("<tr>", `<tr${d ? ` class="rp-dr${d.op.op === "delete" ? " rp-was" : ""}"` : ""}>`).replace("</td>", tag + moved + "</td>")}
+        <td class="act">${w ? `<button class="btn sm" data-rqopen="${w.id}" type="button" title="A change of this model is waiting for approval">⏳ Waiting</button>`
+          : `${d && d.op.op === "delete" ? "" : `<button class="btn sm" data-rpmed="${m.id}" type="button">Edit</button>`}${d ? `<button class="btn sm" data-rpundo="${d.id}" type="button" title="Throw away this waiting change">Undo</button>`
+            : `<button class="btn sm danger" data-rpmdel="${m.id}" type="button">Delete…</button>`}`}</td></tr>`;
+        }).join("") + adds.map((d) => {
+          const v = rpDraftView(d);
+          return `${mrow(v).replace("<tr>", '<tr class="rp-dr">').replace("</td>", ` <span class="pill amber" title="Saved by ${esc(d.user_name || "?")}: waits for Publish">new</span></td>`)}
+        <td class="act">${waitF ? "⏳" : `<button class="btn sm" data-rpded="${d.id}" type="button">Edit</button><button class="btn sm" data-rpundo="${d.id}" type="button">Undo</button>`}</td></tr>`;
+        }).join("")
         || `<tr><td colspan="${nc}" class="empty">No models in ${esc(f.name)} yet.</td></tr>`}
       <tr><td colspan="${nc}"><button class="btn sm" data-rpmadd="${f.id}" type="button">+ Add model to ${esc(f.name)}</button></td></tr></tbody></table></td></tr>`;
   };
@@ -663,9 +688,7 @@ async function rpModelDialog(m = {}) {
   const adc = kind === "adc";
   if (!adc) return rpPwModelDialog(m, fams);
   const keyHelp = adc ? "5 digits = first 5 of the main stock no. read from the chip (e.g. 61531)" : "EEPROM drawing no. read from the chip (e.g. HH0009122B)";
-  let users;
-  try { users = await rqApprovers(); } catch (e) { toast(errText(e), true); return false; }
-  const saved = ask(m.id ? `Edit ${name} model` : `Add ${name} model`, `
+  const saved = ask(m.id || m.draft ? `Edit ${name} model` : `Add ${name} model`, `
     <label class="form">Model key <span class="hint">${keyHelp}</span>
       <input name="key" required value="${esc(m.key || "")}" ${adc ? 'inputmode="numeric" pattern="\\d{5}" maxlength="5"' : 'maxlength="20" pattern="[A-Za-z0-9]{4,20}"'} autocomplete="off"></label>
     <label class="form">Name <span class="hint">shown as Card Type on the report</span>
@@ -675,23 +698,21 @@ async function rpModelDialog(m = {}) {
     <div class="form"><span>Changes from the family <span class="hint">empty = same as the family</span></span><div id="rp-ovr" class="rp-ovr">Loading…</div></div>
     <div class="form"><span>Show on the report <span class="hint">untick what this model does not have ·
       <a href="help.html#model" target="_blank" rel="noopener">guide ↗</a></span></span><div id="rp-show" class="rp-show">Loading…</div></div>
-    ${rqFields(users, "this model change")}
+    <p class="muted small">Saved as a waiting change of the family: press <b>Publish</b> on the family to send all its changes for approval at once.</p>
     <p id="dlg-msg" class="msg"></p>`,
-    { ok: "Send", onOk: async (f) => {
+    { ok: "Save", onOk: async (f) => {
       const hide = [...document.querySelectorAll("#rp-show input[data-k]")].filter((c) => !c.checked).map((c) => c.dataset.k);
       const overrides = rpOvrRead(m.overrides || {});
       if (typeof overrides === "string") return overrides;
       if (hide.length) overrides.hide = hide; else delete overrides.hide;
-      const send = rqRead(f);
-      if (typeof send === "string") return send;
-      const json = { kind, key: f.key.value.trim(), name: f.name.value.trim(), family_id: Number(f.fam.value), overrides, ...send };
+      const json = { kind, key: f.key.value.trim(), name: f.name.value.trim(), family_id: Number(f.fam.value), overrides, ...(m.draft && !m.id ? { draft: m.draft.id } : {}) };
       try {
         const r = await api("/api/rp/models" + (m.id ? "/" + m.id : ""), { method: m.id ? "PUT" : "POST", json });
-        rqDone(r, (m.id ? "Edit " : "Add ") + json.key);
+        rpSavedNote(r, m.id ? m.family_id : json.family_id);
         return "";
       } catch (e) { return errText(e); }
     } });
-  $("#dlg").classList.add("dlg-wide"); rqWire();
+  $("#dlg").classList.add("dlg-wide");
   const fill = async () => {                             // checkbox per graph item of the chosen family (ticked = shown)
     const box = $("#rp-show"), fid = Number($("#dlg-form").fam.value);
     try {
@@ -728,14 +749,12 @@ async function rpModelDialog(m = {}) {
 /* PWRs model (2026-12-09): graphs belong to the software (family), the model only has its key, name, software,
    compressor software name and master .bin (for Write later). Master changes need approval like the rest; only ADMIN see masters */
 async function rpPwModelDialog(m, fams) {
-  let users;
-  try { users = await rqApprovers(); } catch (e) { toast(errText(e), true); return false; }
   const ov0 = m.overrides || {}, groups = new Map();
   for (const f of fams) { const g = f.grp || "(no series)"; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); }
   const opts = [...groups].map(([g, list]) => `<optgroup label="${esc(g)}">${list.map((f) =>
     `<option value="${f.id}"${f.id === m.family_id ? " selected" : ""}>${esc(f.name)}${f.version ? "" : " (not published)"}</option>`).join("")}</optgroup>`).join("");
   let file = null;
-  const saved = ask(m.id ? "Edit PWRs model" : "Add PWRs model", `
+  const saved = ask(m.id || m.draft ? "Edit PWRs model" : "Add PWRs model", `
     <label class="form">Model key <span class="hint">EEPROM drawing no. read from the chip (e.g. HH0009122B)</span>
       <input name="key" required value="${esc(m.key || "")}" maxlength="20" pattern="[A-Za-z0-9]{4,20}" autocomplete="off"></label>
     <label class="form">Name <span class="hint">model name on the report</span>
@@ -744,15 +763,15 @@ async function rpPwModelDialog(m, fams) {
     <label class="form">Compressor software <span class="hint">name before the version digit read from the chip, e.g. KQ → KQ1 (empty = the digit only)</span>
       <input name="comp" maxlength="20" value="${esc(rpComp(m))}" autocomplete="off"></label>
     <div class="form"><span>Master .bin <span class="hint">this model's master (for Write later). Only ADMIN / Extra ADMIN see it</span></span>
-      <div class="rp-mst">${m.master_size ? `<span>Now: ${esc(rpMasterTag(m))}, ${esc(when(m.master_at))}</span> <button type="button" class="btn sm" id="rp-mst-dl">Download</button>` : "<span>Now: none</span>"}
+      <div class="rp-mst">${m.master_new ? `<span>Waiting for Publish: new file ${m.master_new.size} B</span>`
+          : m.master_del ? "<span>Waiting for Publish: master removed</span>"
+          : m.master_size ? `<span>Now: ${esc(rpMasterTag(m))}, ${esc(when(m.master_at))}</span> <button type="button" class="btn sm" id="rp-mst-dl">Download</button>` : "<span>Now: none</span>"}
         <label class="btn sm"><input type="file" name="mfile" accept=".bin,application/octet-stream" hidden>Choose new .bin</label>
         <span id="rp-mst-new" class="small"></span>
-        ${m.master_size ? '<label class="small"><input type="checkbox" name="mdel"> remove the master</label>' : ""}</div></div>
-    ${rqFields(users, "this model change")}
+        ${m.master_size && !m.master_del ? '<label class="small"><input type="checkbox" name="mdel"> remove the master</label>' : ""}</div></div>
+    <p class="muted small">Saved as a waiting change of the software: press <b>Publish</b> on it to send all its changes for approval at once.</p>
     <p id="dlg-msg" class="msg"></p>`,
-    { ok: "Send", onOk: async (f) => {
-      const send = rqRead(f);
-      if (typeof send === "string") return send;
+    { ok: "Save", onOk: async (f) => {
       const fam = RP.families.find((x) => x.id === Number(f.fam.value)), key = f.key.value.trim().toUpperCase();
       const ov = JSON.parse(JSON.stringify(ov0)), c = f.comp.value.trim();
       ov.ident = { ...(ov.ident || {}) };
@@ -764,18 +783,19 @@ async function rpPwModelDialog(m, fams) {
           if (fam && fam.size && file.length !== Number(fam.size)) return `The master is ${file.length} B but software ${fam.name} is ${fam.size} B.`;
           master = { stage: (await api("/api/rp/stage?kind=pwrs", { method: "POST", json: { items: [{ key, data: rpB64(file) }] } })).stage };
         } else if (f.mdel && f.mdel.checked) master = "delete";
-        const json = { kind: "pwrs", key, name: f.name.value.trim(), family_id: Number(f.fam.value), overrides: ov, ...(master ? { master } : {}), ...send };
+        const json = { kind: "pwrs", key, name: f.name.value.trim(), family_id: Number(f.fam.value), overrides: ov, ...(master ? { master } : {}),
+          ...(m.draft && !m.id ? { draft: m.draft.id } : {}) };
         const r = await api("/api/rp/models" + (m.id ? "/" + m.id : ""), { method: m.id ? "PUT" : "POST", json });
-        rqDone(r, (m.id ? "Edit " : "Add ") + key);
+        rpSavedNote(r, m.id ? m.family_id : json.family_id);
         return "";
       } catch (e) { return errText(e); }
     } });
-  $("#dlg").classList.add("dlg-wide"); rqWire();
+  $("#dlg").classList.add("dlg-wide");
   const fi = $("#dlg-form").mfile;
   fi.addEventListener("change", async () => {
     const x = fi.files[0];
     file = x ? new Uint8Array(await x.arrayBuffer()) : null;
-    $("#rp-mst-new").textContent = x ? `New: ${x.name} (${file.length} B) — sent with this request` : "";
+    $("#rp-mst-new").textContent = x ? `New: ${x.name} (${file.length} B) — goes with the next Publish` : "";
     if (x && (!file.length || file.length > 32768)) { file = null; $("#rp-mst-new").textContent = "File must be 1 byte to 32 KB."; }
   });
   const dl = $("#rp-mst-dl");
@@ -851,24 +871,31 @@ $("#rp-fam-rows").addEventListener("click", async (ev) => {
     catch (e) { toast(errText(e), true); }
     return;
   }
-  const b = ev.target.closest("button[data-rpmed], button[data-rpmdel], button[data-rpmadd]");
+  const b = ev.target.closest("button[data-rpmed], button[data-rpmdel], button[data-rpmadd], button[data-rpundo], button[data-rpded]");
   if (!b) return;
   if (b.dataset.rpmadd) { if (await rpModelDialog({ kind: RP.kind, family_id: Number(b.dataset.rpmadd) })) loadRpt(); return; }
+  if (b.dataset.rpundo) {
+    const d = RP.drafts.find((x) => String(x.id) === b.dataset.rpundo);
+    if (!d || !(await ask("Undo this change?", `<p>${rqOpName(d.op)} <span class="mono">${esc(d.key)}</span> · ${esc(d.op.name || (d.op.old || {}).name || "")}</p>
+        <p class="muted">The waiting change is thrown away; the model stays as it is now.</p>`, { ok: "Undo" }))) return;
+    try { await api("/api/rp/drafts/" + d.id, { method: "DELETE" }); toast("Change removed"); loadRpt(); } catch (e) { toast(errText(e), true); }
+    return;
+  }
+  if (b.dataset.rpded) {
+    const d = RP.drafts.find((x) => String(x.id) === b.dataset.rpded);
+    if (d && await rpModelDialog(rpDraftView(d))) loadRpt();
+    return;
+  }
   const m = RP.models.find((x) => String(x.id) === (b.dataset.rpmed || b.dataset.rpmdel));
   if (!m) return;
-  if (b.dataset.rpmed) { if (await rpModelDialog(m)) loadRpt(); return; }
-  let users;
-  try { users = await rqApprovers(); } catch (e) { return toast(errText(e), true); }
-  const p = ask("Delete model?", `<p><span class="mono">${esc(m.key)}</span> · ${esc(m.name)}</p>
-    <p class="muted">Once approved, reports of this key show "Unknown model" again. Files stay.</p>
-    ${rqFields(users, "deleting it")}<p id="dlg-msg" class="msg"></p>`, { ok: "Send", danger: true, onOk: async (f) => {
-      const send = rqRead(f);
-      if (typeof send === "string") return send;
-      try { rqDone(await api("/api/rp/models/" + m.id, { method: "DELETE", json: send }), "Delete " + m.key); return ""; }
-      catch (e) { return errText(e); }
+  const d = RP.drafts.find((x) => x.model_id === m.id);
+  if (b.dataset.rpmed) { if (await rpModelDialog(d ? rpDraftView(d) : m)) loadRpt(); return; }
+  const f = RP.families.find((x) => x.id === m.family_id);
+  const yes = await ask("Delete model?", `<p><span class="mono">${esc(m.key)}</span> · ${esc(m.name)}</p>
+    <p class="muted">Saved as a waiting change of ${esc(f ? f.name : "its family")}. After Publish and approval, reports of this key show "Unknown model" again. Files stay.</p>
+    <p id="dlg-msg" class="msg"></p>`, { ok: "Delete", danger: true, onOk: async () => {
+      try { rpSavedNote(await api("/api/rp/models/" + m.id, { method: "DELETE" }), m.family_id); return ""; } catch (e) { return errText(e); }
     } });
-  $("#dlg").classList.add("dlg-wide"); rqWire();
-  const yes = await p; $("#dlg").classList.remove("dlg-wide");
   if (yes) loadRpt();
 });
 $("#rp-fam-rows").addEventListener("click", async (ev) => {

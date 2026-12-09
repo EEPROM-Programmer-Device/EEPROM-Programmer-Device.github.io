@@ -215,11 +215,19 @@
         </div>
         <h3 class="sub fold-h" data-fold="rp-reqs"><button type="button" class="fold-btn" aria-expanded="true"><span class="fold-ic">▾</span>Approvals</button> <span class="hint" id="rq-count"></span></h3>
         <div class="fold-body" data-fold-body="rp-reqs">
-          <p class="muted small-note">Publish a family and every model change wait here until everyone picked approves it. One Reject ends it.</p>
-          <div class="panel table-wrap">
+          <p class="muted small-note">Model changes wait in their family until someone presses Publish on it: then the family's graph draft and all its model changes go as one request, approved by everyone picked. One Reject ends it.</p>
+          <h4 class="sub fold-h rq-subh" data-fold="rp-req-wait"><button type="button" class="fold-btn" aria-expanded="true"><span class="fold-ic">▾</span>Waiting approval</button> <span class="hint" id="rq-count-wait"></span></h4>
+          <div class="panel table-wrap fold-body" data-fold-body="rp-req-wait">
             <table class="tbl rq-tbl">
               <thead><tr><th class="hc">Request</th><th class="c">Sent by</th><th class="hc">Approvers</th><th class="c">Status</th><th class="act"></th></tr></thead>
               <tbody id="rq-rows"></tbody>
+            </table>
+          </div>
+          <h4 class="sub fold-h rq-subh" data-fold="rp-req-done"><button type="button" class="fold-btn" aria-expanded="true"><span class="fold-ic">▾</span>Approved</button> <span class="hint" id="rq-count-done">last 30, also rejected / cancelled</span></h4>
+          <div class="panel table-wrap fold-body" data-fold-body="rp-req-done">
+            <table class="tbl rq-tbl">
+              <thead><tr><th class="hc">Request</th><th class="c">Sent by</th><th class="hc">Approvers</th><th class="c">Status</th><th class="act"></th></tr></thead>
+              <tbody id="rq-rows-done"></tbody>
             </table>
           </div>
         </div>

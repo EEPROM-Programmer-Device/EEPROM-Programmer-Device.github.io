@@ -217,7 +217,15 @@ async function ensureSchema(env) {
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS rp_masters_sum ON rp_masters(sum)").run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_stage (stage TEXT NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL, data BLOB NOT NULL, size INTEGER NOT NULL,
     user_id INTEGER, created_at INTEGER NOT NULL, PRIMARY KEY (stage, key))`).run();
-  await env.DB.prepare("DELETE FROM rp_stage WHERE created_at < ?").bind(now() - RP_STAGE_S).run();   // never sent / waited too long
+  // (2026-12-09) model changes wait as drafts of a family (shared by every ADMIN), Publish of the family sends them with its graph draft
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_model_drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, family_id INTEGER NOT NULL,
+    model_id INTEGER, key TEXT NOT NULL, op TEXT NOT NULL, user_id INTEGER, updated_at INTEGER NOT NULL)`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS rp_mdraft_fam ON rp_model_drafts(family_id)").run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS rp_mdraft_kind ON rp_model_drafts(kind, key)").run();
+  await addColumn(env, "ALTER TABLE rp_requests ADD COLUMN models TEXT");     // family Publish: model ops sent with it (NULL = none)
+  await env.DB.prepare(`DELETE FROM rp_stage WHERE created_at < ? AND stage NOT IN
+      (SELECT json_extract(op, '$.master.stage') FROM rp_model_drafts WHERE json_extract(op, '$.master.stage') IS NOT NULL)`)
+    .bind(now() - RP_STAGE_S).run();   // never sent / waited too long (a draft still using it keeps it)
   schemaOk = true;
 }
 
@@ -452,6 +460,7 @@ async function rpFamilies(req, env) {
       (SELECT pu.name FROM rp_family_versions v JOIN users pu ON pu.id = v.user_id WHERE v.family_id = f.id ORDER BY v.version DESC LIMIT 1) AS published_by,
       (SELECT COUNT(*) FROM rp_models m WHERE m.family_id = f.id) AS models,
       (SELECT q.id FROM rp_requests q WHERE q.type = 'family' AND q.family_id = f.id AND q.status = 'pending') AS pending_req,
+      (SELECT COUNT(*) FROM rp_model_drafts d WHERE d.family_id = f.id) AS model_drafts,
       f.minor, f.ver_at, vu.name AS ver_by_name,
       json_extract(CASE WHEN f.version > 0 THEN f.profile ELSE COALESCE(f.draft, f.profile) END, '$.size') AS size,
       json_extract(CASE WHEN f.version > 0 THEN f.profile ELSE COALESCE(f.draft, f.profile) END, '$.ident') AS ident
@@ -501,14 +510,22 @@ async function rpPublish(req, env, u, id) {              // R3: Publish = reques
   const b = await body(req);
   const f = await env.DB.prepare("SELECT kind, draft FROM rp_families WHERE id = ?").bind(id).first();
   if (!f) return fail(req, 404, "not_found");
-  if (!f.draft) return fail(req, 409, "no_draft");
   if (await rpFamLocked(env, id)) return fail(req, 409, "locked");
-  return rpRequestNew(req, env, u, b, { kind: f.kind, type: "family", family_id: id, data: f.draft });
+  // (2026-12-09) one request = the graph draft (if any) + every model change waiting in this family
+  const d = (await env.DB.prepare("SELECT id, op FROM rp_model_drafts WHERE family_id = ? ORDER BY id").bind(id).all()).results;
+  if (!f.draft && !d.length) return fail(req, 409, "no_draft");
+  const ops = d.map((x) => ({ ...JSON.parse(x.op), draft_id: x.id }));
+  return rpRequestNew(req, env, u, b, { kind: f.kind, type: "family", family_id: id, data: f.draft || "", models: ops.length ? JSON.stringify(ops) : null });
 }
 /* apply an approved family request: the draft sent -> profile, version + 1, keep a copy in the history */
 async function rpApplyFamily(env, q, by) {
   const f = await env.DB.prepare("SELECT version FROM rp_families WHERE id = ?").bind(q.family_id).first();
   if (!f) return "not_found";
+  if (q.models) {                                          // model changes: minor + 1 (once); a graph change below makes it major + 1 / .0
+    const e = await rpApplyModels(env, q, JSON.parse(q.models));
+    if (e) return e;
+  }
+  if (!q.data) return "";
   const v = f.version + 1, t = now();
   await env.DB.batch([
     env.DB.prepare("UPDATE rp_families SET profile = ?, draft = NULL, version = ?, minor = 0, ver_by = ?, ver_at = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(q.data, v, q.user_id, t, by, t, q.family_id),
@@ -538,6 +555,7 @@ async function rpFamilyDelete(req, env, id) {
   if (await env.DB.prepare("SELECT id FROM rp_models WHERE family_id = ? LIMIT 1").bind(id).first()) return fail(req, 409, "family_in_use");
   await env.DB.batch([
     env.DB.prepare("DELETE FROM rp_family_versions WHERE family_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM rp_model_drafts WHERE family_id = ?").bind(id),
     env.DB.prepare("DELETE FROM rp_families WHERE id = ?").bind(id),
   ]);
   return json(req, { ok: true });
@@ -548,7 +566,9 @@ async function rpModels(req, env, u) {                   // master .bin: only su
        ${canManage(u) ? ", x.size AS master_size, x.updated_at AS master_at, x.sum AS master_sum, x.sum_ok AS master_sum_ok" : ""}
      FROM rp_models m LEFT JOIN rp_families f ON f.id = m.family_id LEFT JOIN users u ON u.id = m.user_id
      ${canManage(u) ? "LEFT JOIN rp_masters x ON x.model_id = m.id" : ""} ORDER BY m.kind, m.key`).all();
-  return json(req, { models: r.results.map((m) => ({ ...m, overrides: JSON.parse(m.overrides || "{}") })) });
+  const drafts = canManage(u) ? (await env.DB.prepare(`SELECT d.id, d.kind, d.family_id, d.model_id, d.key, d.op, d.updated_at, u.name AS user_name
+      FROM rp_model_drafts d LEFT JOIN users u ON u.id = d.user_id ORDER BY d.id`).all()).results.map((d) => ({ ...d, op: JSON.parse(d.op) })) : undefined;
+  return json(req, { models: r.results.map((m) => ({ ...m, overrides: JSON.parse(m.overrides || "{}") })), drafts });
 }
 /* checksum of masters not worked out yet: (0xFFFF - sum of bytes before SUM) & 0xFFFF vs the 2 bytes at SUM (address = ident.sum of the
    software, published profile or else draft). sum "" = the software has no checksum address */
@@ -598,27 +618,74 @@ async function rpModelOp(env, kind, m, id) {             // checked op or an err
   if (old.key === key && old.name === name && old.family_id === fam && old.overrides === ov && !mo.master) return "no_change";
   return { op: "edit", id, kind, key, name, family_id: fam, overrides: ov, old, ...mo };
 }
-async function rpModelSave(req, env, u, id) {            // id 0 = new
+/* (2026-12-09) Add / Edit / Delete model = a draft of its family (no approval yet); Publish of the family sends them all in one request.
+   draft family: edit / delete = the model's family now, add = the family picked. One draft per model (saved again = replaced);
+   no change from the live model = the draft goes. Master: not sent = keep the draft's master change */
+async function rpDraftFor(env, kind, id, key) {
+  return id ? env.DB.prepare("SELECT id, family_id, op FROM rp_model_drafts WHERE model_id = ?").bind(id).first()
+    : null;
+}
+async function rpDraftPut(req, env, u, op, fid, old, did) {
+  if (await rpFamLocked(env, fid)) return fail(req, 409, "locked");
+  if (await rpModelsLocked(env, op.kind, [op])) return fail(req, 409, "model_locked");
+  const t = now(), data = JSON.stringify(op);
+  if (old && old.op) {                                     // replaced: a staged master it had and this one does not use goes
+    const om = JSON.parse(old.op).master;
+    if (om && om.stage && !(op.master && op.master.stage === om.stage)) await env.DB.prepare("DELETE FROM rp_stage WHERE stage = ?").bind(om.stage).run();
+  }
+  if (did) {
+    await env.DB.prepare("UPDATE rp_model_drafts SET family_id = ?, key = ?, op = ?, user_id = ?, updated_at = ? WHERE id = ?").bind(fid, op.key, data, u.id, t, did).run();
+    return json(req, { ok: true, draft: did });
+  }
+  const r = await env.DB.prepare("INSERT INTO rp_model_drafts (kind, family_id, model_id, key, op, user_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(op.kind, fid, op.id || null, op.key, data, u.id, t).run();
+  return json(req, { ok: true, draft: r.meta.last_row_id });
+}
+async function rpModelSave(req, env, u, id) {            // id 0 = new (b.draft = id of the "new" draft being edited again)
   const b = await body(req);
   const kind = String(b.kind || "");
+  const old = id ? await rpDraftFor(env, kind, id) : b.draft ? await env.DB.prepare("SELECT id, family_id, op FROM rp_model_drafts WHERE id = ? AND model_id IS NULL").bind(Number(b.draft)).first() : null;
+  if (b.draft && !id && !old) return fail(req, 404, "not_found");
+  if (b.master === undefined && old) { const om = JSON.parse(old.op).master; if (om) b.master = om.stage ? { stage: om.stage } : om; }
   const op = await rpModelOp(env, kind, b, id);
+  if (op === "no_change") {                                // back to the live model: the draft goes
+    if (old) {
+      if (await rpFamLocked(env, old.family_id)) return fail(req, 409, "locked");
+      await rpDraftDrop(env, old);
+    }
+    return json(req, { ok: true, draft: 0 });
+  }
   if (typeof op === "string") return fail(req, op === "not_found" ? 404 : op === "key_taken" || op === "master_gone" ? 409 : 400, op);
-  if (await rpModelsLocked(env, kind, [op])) return fail(req, 409, "model_locked");
-  return rpRequestNew(req, env, u, b, { kind, type: "models", family_id: null, data: JSON.stringify([op]) });
+  // the key may not be taken by another waiting draft either
+  if (await env.DB.prepare("SELECT id FROM rp_model_drafts WHERE kind = ? AND key = ? AND id <> ? AND json_extract(op, '$.op') <> 'delete'").bind(kind, op.key, old ? old.id : 0).first())
+    return fail(req, 409, "key_taken");
+  const fid = id ? op.old.family_id : op.family_id;
+  return rpDraftPut(req, env, u, op, fid, old, old ? old.id : 0);
 }
 async function rpModelDelete(req, env, u, id) {
-  const b = await body(req);
   const m = await env.DB.prepare("SELECT kind, key, name, family_id, overrides FROM rp_models WHERE id = ?").bind(id).first();
   if (!m) return fail(req, 404, "not_found");
-  const op = { op: "delete", id, kind: m.kind, key: m.key, old: m };
-  if (await rpModelsLocked(env, m.kind, [op])) return fail(req, 409, "model_locked");
-  return rpRequestNew(req, env, u, b, { kind: m.kind, type: "models", family_id: null, data: JSON.stringify([op]) });
+  const old = await rpDraftFor(env, m.kind, id);
+  return rpDraftPut(req, env, u, { op: "delete", id, kind: m.kind, key: m.key, old: m }, m.family_id, old, old ? old.id : 0);
+}
+async function rpDraftDrop(env, d) {
+  const om = JSON.parse(d.op).master;
+  const st = [env.DB.prepare("DELETE FROM rp_model_drafts WHERE id = ?").bind(d.id)];
+  if (om && om.stage) st.push(env.DB.prepare("DELETE FROM rp_stage WHERE stage = ?").bind(om.stage));
+  await env.DB.batch(st);
+}
+async function rpDraftUndo(req, env, u, id) {             // DELETE /api/rp/drafts/:id
+  const d = await env.DB.prepare("SELECT id, family_id, op FROM rp_model_drafts WHERE id = ?").bind(id).first();
+  if (!d) return fail(req, 404, "not_found");
+  if (await rpFamLocked(env, d.family_id)) return fail(req, 409, "locked");
+  await rpDraftDrop(env, d);
+  return json(req, { ok: true });
 }
 /* apply approved model ops (checked again: something may have changed while it waited) */
-async function rpApplyModels(env, q) {
+async function rpApplyModels(env, q, ops0) {
   /* checks run on lists read once, writes go in batches: a big import (hundreds of models + masters) stays far below
      the D1 limit of queries per Worker call. Ops are checked in order against the lists as they will be after the earlier ops */
-  const ops = JSON.parse(q.data), t = now(), bump = [], st = [], by = q.user_id;
+  const ops = ops0 || JSON.parse(q.data), t = now(), bump = [], st = [], by = q.user_id;
   const famKind = new Map((await env.DB.prepare("SELECT id, kind FROM rp_families").all()).results.map((f) => [f.id, f.kind]));
   const mods = (await env.DB.prepare("SELECT id, key, family_id FROM rp_models WHERE kind = ?").bind(q.kind).all()).results;
   const byKey = new Map(mods.map((m) => [m.key, m])), byId = new Map(mods.map((m) => [m.id, m]));
@@ -655,7 +722,9 @@ async function rpApplyModels(env, q) {
       if (ms) st.push(ms);
     }
   }
-  st.push(...rpStageDropStmts(env, q));
+  st.push(...rpStageDropOps(env, ops));
+  const dids = ops.map((o) => o.draft_id).filter(Boolean);  // drafts sent with a family Publish are done now
+  for (let i = 0; i < dids.length; i += 50) st.push(env.DB.prepare(`DELETE FROM rp_model_drafts WHERE id IN (${dids.slice(i, i + 50).map(() => "?").join(",")})`).bind(...dids.slice(i, i + 50)));
   const t2 = now();
   for (const id of new Set(bump.filter(Boolean)))          // minor + 1 per family touched (rpBump, in the same batches)
     st.push(env.DB.prepare("UPDATE rp_families SET minor = minor + 1, ver_by = ?, ver_at = ? WHERE id = ? AND version > 0").bind(by, t2, id));
@@ -672,9 +741,12 @@ function rpMasterStmt(env, o, by, t) {
      ON CONFLICT(model_id) DO UPDATE SET data = excluded.data, size = excluded.size, user_id = excluded.user_id, updated_at = excluded.updated_at, sum = NULL, sum_ok = NULL`)
     .bind(o.kind, o.key, by, t, o.master.stage, o.key);
 }
-function rpStageDropStmts(env, q) {                      // request done (applied / rejected / cancelled): its staged files go
-  if (!q || q.type !== "models") return [];
-  const stages = [...new Set(JSON.parse(q.data).filter((o) => o.master && o.master.stage).map((o) => o.master.stage))];
+function rpStageDropStmts(env, q) {                      // import request done (applied / rejected / cancelled): its staged files go
+  if (!q || q.type !== "models") return [];                // (family Publish rejected / cancelled: the drafts still use them)
+  return rpStageDropOps(env, JSON.parse(q.data));
+}
+function rpStageDropOps(env, ops) {
+  const stages = [...new Set(ops.filter((o) => o.master && o.master.stage).map((o) => o.master.stage))];
   return stages.map((sg) => env.DB.prepare("DELETE FROM rp_stage WHERE stage = ?").bind(sg));
 }
 async function rpStageDrop(env, q) {
@@ -727,6 +799,7 @@ async function rpWipe(req, env, u, url) {
     env.DB.prepare("DELETE FROM rp_reviews WHERE request_id IN (SELECT id FROM rp_requests WHERE kind = ?)").bind(kind),
     env.DB.prepare("DELETE FROM rp_requests WHERE kind = ?").bind(kind),
     env.DB.prepare("DELETE FROM rp_stage WHERE kind = ?").bind(kind),
+    env.DB.prepare("DELETE FROM rp_model_drafts WHERE kind = ?").bind(kind),
     env.DB.prepare("UPDATE files SET rp_gen = NULL WHERE rp_kind = ?").bind(kind),
   ]);
   return json(req, { ok: true });
@@ -736,9 +809,10 @@ async function rpWipe(req, env, u, url) {
 const RQ_MAX = 5;
 const rpFamLocked = async (env, id) => !!(await env.DB.prepare("SELECT id FROM rp_requests WHERE type = 'family' AND family_id = ? AND status = 'pending'").bind(id).first());
 async function rpModelsLocked(env, kind, ops) {          // a model already in a waiting request cannot be in another one
-  const r = await env.DB.prepare("SELECT data FROM rp_requests WHERE type = 'models' AND kind = ? AND status = 'pending'").bind(kind).all();
+  const r = await env.DB.prepare(`SELECT CASE WHEN type = 'models' THEN data ELSE models END AS ops FROM rp_requests
+     WHERE kind = ? AND status = 'pending' AND (type = 'models' OR models IS NOT NULL)`).bind(kind).all();
   const busy = new Set();
-  for (const q of r.results) for (const o of JSON.parse(q.data)) { if (o.id) busy.add("i" + o.id); busy.add("k" + o.key); }
+  for (const q of r.results) for (const o of JSON.parse(q.ops)) { if (o.id) busy.add("i" + o.id); busy.add("k" + o.key); }
   return ops.some((o) => (o.id && busy.has("i" + o.id)) || busy.has("k" + o.key));
 }
 async function rpApprovers(req, env, u) {                // who can be picked: other approved ADMIN / Extra ADMIN
@@ -759,8 +833,8 @@ async function rpRequestNew(req, env, u, b, q) {
     const ok = await env.DB.prepare(`SELECT COUNT(*) AS n FROM users WHERE role IN ('admin', 'super') AND status = 'approved' AND id IN (${ids.map(() => "?").join(",")})`).bind(...ids).first();
     if (ok.n !== ids.length) return fail(req, 400, "bad_approvers");
   }
-  const r = await env.DB.prepare(`INSERT INTO rp_requests (kind, type, family_id, data, note, status, override, reason, user_id, created_at)
-     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`).bind(q.kind, q.type, q.family_id, q.data, note, over ? 1 : 0, over ? String(b.override).trim().slice(0, 500) : "", u.id, t).run();
+  const r = await env.DB.prepare(`INSERT INTO rp_requests (kind, type, family_id, data, models, note, status, override, reason, user_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`).bind(q.kind, q.type, q.family_id, q.data, q.models || null, note, over ? 1 : 0, over ? String(b.override).trim().slice(0, 500) : "", u.id, t).run();
   const id = r.meta.last_row_id;
   if (over) {
     const e = await rpApply(env, id, u.id);
@@ -782,7 +856,7 @@ async function rpRequests(req, env, u, url) {            // waiting ones + the l
   if (!RP_KINDS.includes(k)) return fail(req, 400, "bad_request");
   const r = await env.DB.prepare(`SELECT q.id, q.kind, q.type, q.family_id, f.name AS family_name, q.note, q.status, q.override, q.reason,
        q.user_id, ru.name AS user_name, q.created_at, q.done_at, du.name AS done_by_name,
-       CASE WHEN q.type = 'models' THEN q.data ELSE NULL END AS ops
+       CASE WHEN q.type = 'models' THEN q.data ELSE q.models END AS ops, (q.type = 'family' AND q.data <> '') AS graph
      FROM rp_requests q LEFT JOIN rp_families f ON f.id = q.family_id LEFT JOIN users ru ON ru.id = q.user_id LEFT JOIN users du ON du.id = q.done_by
      WHERE q.kind = ? AND (q.status = 'pending' OR q.id IN (SELECT id FROM rp_requests WHERE kind = ? AND status <> 'pending' ORDER BY done_at DESC LIMIT 30))
      ORDER BY q.status = 'pending' DESC, COALESCE(q.done_at, q.created_at) DESC`).bind(k, k).all();
@@ -806,7 +880,8 @@ async function rpRequest(req, env, id) {                 // full data for the re
      FROM rp_requests q LEFT JOIN rp_families f ON f.id = q.family_id LEFT JOIN users ru ON ru.id = q.user_id WHERE q.id = ?`).bind(id).first();
   if (!q) return fail(req, 404, "not_found");
   const rv = (await env.DB.prepare("SELECT w.user_id, u.name, w.decision, w.comment, w.at FROM rp_reviews w LEFT JOIN users u ON u.id = w.user_id WHERE w.request_id = ?").bind(id).all()).results;
-  return json(req, { request: { ...q, data: JSON.parse(q.data), live: q.live ? JSON.parse(q.live) : null, reviews: rv } });
+  return json(req, { request: { ...q, data: q.data ? JSON.parse(q.data) : null, models: q.models ? JSON.parse(q.models) : null,
+    live: q.live ? JSON.parse(q.live) : null, reviews: rv } });
 }
 async function rpReview(req, env, u, id) {               // {decision: approve | reject, comment}
   const b = await body(req), d = b.decision === "approve" ? "approved" : b.decision === "reject" ? "rejected" : "";
@@ -1181,6 +1256,7 @@ async function rpRoute(req, env, u, url, p, M) {
   if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/versions$/)) && M === "GET") return rpVersions(req, env, Number(m[1]));
   if ((m = p.match(/^\/api\/rp\/families\/(\d+)\/revert$/)) && M === "POST") return rpRevert(req, env, u, Number(m[1]));
   if (p === "/api/rp/models" && M === "POST") return rpModelSave(req, env, u, 0);
+  if ((m = p.match(/^\/api\/rp\/drafts\/(\d+)$/)) && M === "DELETE") return rpDraftUndo(req, env, u, Number(m[1]));
   if (p === "/api/rp/approvers" && M === "GET") return rpApprovers(req, env, u);
   if (p === "/api/rp/requests/mine" && M === "GET") return rpMine(req, env, u);
   if (p === "/api/rp/requests" && M === "GET") return rpRequests(req, env, u, url);

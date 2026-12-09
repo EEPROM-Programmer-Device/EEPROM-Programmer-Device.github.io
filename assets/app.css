@@ -319,6 +319,9 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-famtbl tr.rp-soft td.name { padding-left: 30px; }
 .rp-famtbl tr.rp-soft + tr.rp-sub > td { padding-left: 30px; }
 .rp-famtbl .rp-msum-ng { color: var(--red, #ff5c6c); }
+.rq-subh { font-size: 14px; margin: 14px 0 6px; }
+.rp-mtbl tr.rp-dr td { background: rgba(255,194,75,.07); }
+.rp-mtbl .rp-was { text-decoration: line-through; opacity: .55; }
 .rp-mst { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rp-famtbl tr.rp-sub > td { padding: 0 0 10px 28px; background: rgba(0,0,0,.18); }
 .rp-famtbl .rp-mtbl { width: 100%; border-collapse: collapse; font-size: 13px; }
