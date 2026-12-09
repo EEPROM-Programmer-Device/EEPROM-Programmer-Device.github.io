@@ -88,7 +88,7 @@ Worker → Edit code → วาง `worker.js` ใหม่ → Deploy (ข้�
 ## PWRs โครงใหม่ Series → Software → Model + Master .bin (2026-12-09)
 1. วาง `worker.js` ใหม่ใน dashboard → **Deploy** (ตาราง `rp_masters`, `rp_stage`, คอลัมน์ `rp_families.grp` สร้างเองตอน request แรก ไม่ต้องรัน schema)
 2. push เว็บ (index.html, help.html, assets/app.js, famedit.js, approve.js, report.js, app.css)
-3. Extra ADMIN เปิดแท็บ **PWRs** → PWRs settings → **Delete all settings…** → พิมพ์ `PWRS` (ต้องไม่มีคำขอรออยู่)
+3. Extra ADMIN เปิดแท็บ **Settings** → **PWRs** → **Delete all settings…** → พิมพ์ `PWRS` (ต้องไม่มีคำขอรออยู่)
 4. **Import JSON** ไฟล์ profile ชุดใหม่ (76 software, 571 รุ่น) → เลือกผู้อนุมัติ หรือติ๊ก override
 5. (ถ้าต้องการ) **Import masters** ไฟล์ master → คำขอเดียว รออนุมัติ
 - ไฟล์ทั้งสองเป็นข้อมูลบริษัท **ห้าม commit / ห้ามวางใน repo**

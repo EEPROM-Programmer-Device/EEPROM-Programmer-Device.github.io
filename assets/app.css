@@ -319,6 +319,17 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-famtbl tr.rp-soft td.name { padding-left: 30px; }
 .rp-famtbl tr.rp-soft + tr.rp-sub > td { padding-left: 30px; }
 .rp-famtbl .rp-msum-ng { color: var(--red, #ff5c6c); }
+/* (2026-12-09) file lists grouped by device / uploader */
+tr.grp-h { cursor: pointer; }
+tr.grp-h td { background: var(--surface-2); padding: 9px 12px !important; text-align: left !important; }
+tr.grp-h:hover td { background: rgba(255,255,255,.06); }
+tr.grp-h .grp-c { display: inline-block; width: 1.1em; color: var(--muted); transition: transform .15s; }
+tr.grp-h.open .grp-c { transform: rotate(90deg); }
+tr[data-gm] td.name { padding-left: 28px; }
+tbody tr[hidden] { display: none !important; }
+.file-rows tr.grp-h td { flex-basis: 100%; }
+.rset-kinds { margin-top: 10px; }
+.rset-kinds a { text-decoration: none; }
 .rq-subh { font-size: 14px; margin: 14px 0 6px; }
 .rp-mtbl tr.rp-dr td { background: rgba(255,194,75,.07); }
 .rp-mtbl .rp-was { text-decoration: line-through; opacity: .55; }

@@ -64,6 +64,7 @@
         <a href="#files" data-view="files" id="nav-files">Upload Cloud</a>
         <a href="#adc" data-view="adc">ADC</a>
         <a href="#pwrs" data-view="pwrs">PWRs</a>
+        <a href="#settings" data-view="settings" id="nav-settings" hidden>Settings</a>
         <a href="#admin" data-view="admin" id="nav-admin" hidden>Admin</a>
       </nav>
       <div class="me-col">
@@ -195,14 +196,22 @@
       </form>
       <div class="rpt-zones" id="rpt-zones" role="tablist"></div>
       <div class="panel table-wrap">
-        <table class="tbl">
-          <thead><tr><th class="hc">Name</th><th class="c">Model</th><th class="c">Published<br>settings</th><th class="c">Zone</th><th class="c">From</th><th class="c">Added</th><th class="act"></th></tr></thead>
+        <table class="tbl rpt-tbl">
+          <thead><tr><th class="hc">Name</th><th class="c">Model</th><th class="c">Published<br>settings</th><th class="c">Added</th><th class="act"></th></tr></thead>
           <tbody id="rpt-rows"></tbody>
         </table>
       </div>
-      <div id="rpt-admin" hidden>
-        <h3 class="sub fold-h" data-fold="rp-settings"><button type="button" class="fold-btn" aria-expanded="true"><span class="fold-ic">▾</span><span id="rpt-admin-title">Settings</span></button></h3>
-        <div class="fold-body" data-fold-body="rp-settings">
+    </section>
+
+    <!-- (2026-12-09) report settings (ADMIN / Extra ADMIN): own tab, ADC / PWRs switch: #settings-adc / #settings-pwrs -->
+    <section id="v-rset" class="view" hidden>
+      <div class="vhead">
+        <h2 id="rpt-admin-title">Settings</h2>
+        <div class="rpt-zones rset-kinds" id="rset-kinds" role="tablist">
+          <a href="#settings-adc" role="tab" data-kind="adc">ADC <span class="rq-badge" hidden></span></a>
+          <a href="#settings-pwrs" role="tab" data-kind="pwrs">PWRs <span class="rq-badge" hidden></span></a>
+        </div>
+      </div>
         <p class="muted small-note">Family = EEPROM map + how to decode and draw. Model = number read from the chip (ADC: stock no. 5 digits) → family.
           Edit a family here (or Import a JSON file), then Publish it. Only ADMIN / Extra ADMIN see this part.
           <a href="help.html" target="_blank" rel="noopener">Settings guide (what each field means) ↗</a></p>
@@ -241,8 +250,6 @@
             <tbody id="rp-fam-rows"></tbody>
           </table>
         </div>
-        </div>
-      </div>
     </section>
 
     <!-- report (R1): #report-<file id> -->

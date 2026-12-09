@@ -118,13 +118,15 @@ const rqModelWaiting = (m) => RQ.list.find((q) => q.status === "pending" && (q.o
 async function rqBadges() {                               // number on the ADC / PWRs tabs = waiting for my answer
   if (!canManage()) return;
   try { RQ.mine = (await api("/api/rp/requests/mine")).counts; } catch { return; }
-  for (const k of ["adc", "pwrs"]) {
-    const a = document.querySelector(`.tabs a[data-view="${k}"]`); if (!a) continue;
+  const put = (a, n) => {                                   // (2026-12-09) on the Settings tab + its ADC / PWRs switch
+    if (!a) return;
     let s = a.querySelector(".rq-badge");
     if (!s) { s = document.createElement("span"); s.className = "rq-badge"; a.appendChild(s); }
-    s.textContent = RQ.mine[k] || ""; s.hidden = !RQ.mine[k];
-    s.title = RQ.mine[k] ? `${RQ.mine[k]} request(s) waiting for your approval` : "";
-  }
+    s.textContent = n || ""; s.hidden = !n;
+    s.title = n ? `${n} request(s) waiting for your approval` : "";
+  };
+  put(document.querySelector('.tabs a[data-view="settings"]'), (RQ.mine.adc || 0) + (RQ.mine.pwrs || 0));
+  for (const k of ["adc", "pwrs"]) put(document.querySelector(`#rset-kinds a[data-kind="${k}"]`), RQ.mine[k] || 0);
 }
 
 document.addEventListener("click", async (ev) => {           // new master file waiting in a request (ADMIN only)
@@ -256,7 +258,7 @@ async function rqPrevInit(q, fam) {
 }
 function rqAfter() {                                      // something changed: lists, badges, the open family editor
   RQ.approvers = null;
-  if (view === "rpt") loadRpt().catch(() => {});
+  if (view === "rpt" || view === "rset") loadRpt().catch(() => {});
   if (view === "fam" && FE.id) openFamily(FE.id);
   rqBadges();
 }

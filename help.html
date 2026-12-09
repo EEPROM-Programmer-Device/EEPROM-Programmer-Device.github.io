@@ -39,7 +39,7 @@
 <main class="doc">
   <a class="back" href="./#adc">← EEPROM Programmer Device</a>
   <h1>คู่มือการตั้งค่ารายงาน ADC / PWRs</h1>
-  <p class="muted">สำหรับ ADMIN / Extra ADMIN ที่เพิ่มรุ่น แก้รุ่น หรือเตรียมไฟล์ JSON (แท็บ ADC หรือ PWRs → ส่วน settings)</p>
+  <p class="muted">สำหรับ ADMIN / Extra ADMIN ที่เพิ่มรุ่น แก้รุ่น หรือเตรียมไฟล์ JSON (แท็บ <b>Settings</b> บนหัวเว็บ → เลือก ADC / PWRs)</p>
   <nav class="toc" aria-label="Contents">
     <a href="#idea">หลักการ</a><a href="#steps">ขั้นตอน</a><a href="#model">เพิ่ม / แก้รุ่น</a><a href="#hide">ช่อง Show on the report</a>
     <a href="#bundle">ไฟล์ JSON</a><a href="#family">ตระกูล (profile)</a><a href="#series">series</a><a href="#graphs">graphs</a>
@@ -73,7 +73,7 @@
     <li><b>แก้ตระกูลเดิม</b>: Edit → แก้ → Save draft (ยังไม่มีผลกับรายงาน) → ดู Preview กับไฟล์จริง → Publish</li>
     <li>ทางเลือก: Export JSON → แก้ในเครื่อง → Import (ตระกูลชื่อเดิมจะได้<b>ร่าง</b>) → Publish</li>
   </ol>
-  <div class="note">Import JSON ในแท็บ ADC รับเฉพาะข้อมูลชนิด <code>adc</code> ข้อมูลชนิดอื่นในไฟล์จะถูกข้ามและบอกจำนวน (แท็บ PWRs ก็เช่นกัน)</div>
+  <div class="note">Import JSON ในหน้า Settings → ADC รับเฉพาะข้อมูลชนิด <code>adc</code> ข้อมูลชนิดอื่นในไฟล์จะถูกข้ามและบอกจำนวน (PWRs ก็เช่นกัน)</div>
   <div class="note warn">ไฟล์ JSON มีแผนที่ EEPROM ของบริษัท <b>ห้ามใส่ไว้ใน repo เว็บ</b> (เป็นสาธารณะ) เก็บไว้ในเครื่องหรือโฟลเดอร์ที่ ignore แล้วเท่านั้น</div>
 
   <h2 id="model">3. หน้าต่าง Add / Edit model</h2>
@@ -239,7 +239,7 @@
   <div class="note">ถ้า JSON ผิดรูปแบบ (เช่น ลืม comma) Import จะขึ้น "Not a JSON file." · ใน JSON จริงห้ามมีคอมเมนต์ <code>//</code> (ในคู่มือนี้ใส่ไว้อธิบายเท่านั้น)</div>
 
   <h2 id="editor">12. หน้าแก้ตระกูล (Edit)</h2>
-  <p>แท็บ ADC / PWRs → settings → ตาราง Families → ปุ่ม <b>Edit</b> · แก้ได้เฉพาะ ADMIN / Extra ADMIN · แก้ที่<b>ร่าง</b> รายงานยังใช้ฉบับที่ Publish จนกว่าจะกด Publish</p>
+  <p>แท็บ Settings → ADC / PWRs → ตาราง Families → ปุ่ม <b>Edit</b> · แก้ได้เฉพาะ ADMIN / Extra ADMIN · แก้ที่<b>ร่าง</b> รายงานยังใช้ฉบับที่ Publish จนกว่าจะกด Publish</p>
   <div class="tblwrap"><table>
     <tr><th>แท็บ</th><th>แก้อะไร</th></tr>
     <tr><td>General</td><td>ชื่อตระกูล, ขนาด EEPROM, ไฟเลี้ยงเทอร์มิสเตอร์, log (จำนวนจุด, address จำนวนข้อมูล, วัน), แรงดัน (vs, ratio, peak)</td></tr>
@@ -278,7 +278,7 @@
     <tr><td>Import JSON</td><td>ตระกูลเข้าเป็นร่าง (Publish ทีหลัง) · รุ่นที่เปลี่ยนรวมเป็น<b>คำขอเดียว</b> (รุ่นที่เหมือนเดิมไม่นับ)</td></tr>
     <tr><td>Extra ADMIN</td><td>ติ๊ก <b>Publish now (override)</b> ตอนส่ง หรือกดในคำขอที่รออยู่ · ต้องใส่เหตุผล · ประวัติขึ้นป้าย override</td></tr>
   </table></div>
-  <p><b>ตรวจคำขอ</b>: แท็บ ADC / PWRs มีตัวเลขบอกจำนวนคำขอที่รอเรา → ส่วน settings → <b>Approvals</b> (แบ่งเป็น <i>Waiting approval</i> กับ <i>Approved</i> = 30 รายการล่าสุดที่จบแล้ว รวม reject / cancel) → <b>Review</b>
+  <p><b>ตรวจคำขอ</b>: แท็บ <b>Settings</b> มีตัวเลขบอกจำนวนคำขอที่รอเรา (แยกบนปุ่ม ADC / PWRs) → <b>Approvals</b> (แบ่งเป็น <i>Waiting approval</i> กับ <i>Approved</i> = 30 รายการล่าสุดที่จบแล้ว รวม reject / cancel) → <b>Review</b>
     หน้าต่างแสดงสิ่งที่เปลี่ยน (ก่อน / หลัง) และ Preview รายงานด้วยร่างที่ขอ (เลือกไฟล์ + รุ่นได้) · ไม่มีอีเมลแจ้ง</p>
   <p><b>History</b> ของตระกูลบอกว่าเวอร์ชันไหนใครอนุมัติ หรือ override พร้อมเหตุผล</p>
 </main>

@@ -335,6 +335,7 @@ function showApp() {
 function roleUi() {
   $("#me-name").innerHTML = `<span class="me-n">${esc(me.name || me.email)}</span><span class="me-role">${esc(roleName(me.role))}</span>`;   // role under the name
   $("#nav-admin").hidden = !canManage();                // Admin tab: Extra ADMIN / ADMIN only
+  $("#nav-settings").hidden = !canManage();             // ADC / PWRs settings tab (2026-12-09)
   $("#nav-files").hidden = !canEdit();                  // service: no Upload Cloud
   document.body.classList.toggle("ro", !canEdit());
 }
@@ -352,11 +353,12 @@ function route() {
   else if (rm) v = "report";
   else if (dm) { v = "device"; devId = dm[1]; }
   else if (v === "adc" || v === "pwrs") { RP.kind = v; v = "rpt"; }
+  else if (/^settings(-adc|-pwrs)?$/.test(v) && canManage()) { RP.kind = v !== "settings" ? v.slice(9) : RP.kind || "adc"; v = "rset"; }   // (2026-12-09) own tab
   else if (!["devices", "files", "admin"].includes(v) || (v === "admin" && !canManage())) v = "devices";
   if ((v === "files" || v === "edit") && !canEdit()) v = "devices";   // service: read only
   view = v;
   document.querySelectorAll(".view").forEach((s) => (s.hidden = s.id !== "v-" + v));
-  setTab(v === "device" ? "devices" : v === "report" || v === "rpt" || v === "fam" ? RP.kind || "adc" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
+  setTab(v === "device" ? "devices" : v === "rset" || v === "fam" ? "settings" : v === "report" || v === "rpt" ? RP.kind || "adc" : v === "edit" ? (ed && ed.dev ? "devices" : "files") : v);
   stopTimer();
   SYNC.key = "";                                          // (re)opened view: load it now
   if (v === "edit") { openEditor(Number(em[1])); return; }
@@ -440,7 +442,7 @@ async function refresh() {
   try {
     const s = await api("/api/sync");
     SYNC.off = s.now - Date.now() / 1000;
-    const key = view + "|" + (view === "device" ? devId : view === "rpt" ? RP.kind : "");
+    const key = view + "|" + (view === "device" ? devId : view === "rpt" || view === "rset" ? RP.kind : "");
     const genCh = s.gen !== SYNC.gen;
     if (s.data !== SYNC.data || key !== SYNC.key || devQuiet()) {
       SYNC.data = s.data; SYNC.gen = s.gen; SYNC.key = key;
@@ -449,11 +451,11 @@ async function refresh() {
         else if (view === "device") await loadDevice();
         else if (view === "files") await loadFiles();
         else if (view === "admin") await loadUsers();
-        else if (view === "rpt") await loadRpt();
+        else if (view === "rpt" || view === "rset") await loadRpt();
       } catch (e) { SYNC.data = -1; throw e; }                          // load again next time
     }
     SYNC.gen = s.gen;
-    if (genCh && view !== "rpt" && typeof rqBadges === "function") rqBadges();   // R3: approvals waiting for me (loadRpt does it itself)
+    if (genCh && view !== "rset" && typeof rqBadges === "function") rqBadges();   // R3: approvals waiting for me (loadRpt does it itself)
   } catch (e) { if (e.code !== "login") toast(errText(e), true); }
 }
 
@@ -642,8 +644,39 @@ function fileRows(list, mode) {
 async function loadFiles() {
   const [fr, dr] = await Promise.all([api("/api/files"), api("/api/devices")]);
   files = fr.files; devices = dr.devices;
-  $("#file-rows").innerHTML = fileRows(files.filter((f) => !f.device_id && !f.rp_kind), "computer");   // R1: ADC / PWRs uploads live in their tab
+  const list = files.filter((f) => !f.device_id && !f.rp_kind);   // R1: ADC / PWRs uploads live in their tab
+  $("#file-rows").innerHTML = list.length ? groupRows(list, "files", 8, (l) => fileRows(l, "computer")) : fileRows([], "computer");
 }
+
+/* (2026-12-09) long lists grouped by who sent the file: a device (by its ID) or a person (uploaded from a computer).
+   Groups start closed; the ones opened are remembered in this browser (localStorage epd_gopen). Same rights as before */
+let GOPEN = {};
+try { GOPEN = JSON.parse(localStorage.getItem("epd_gopen") || "{}") || {}; } catch { GOPEN = {}; }
+function groupRows(list, scope, ncol, rowsOf) {
+  const g = new Map();
+  for (const f of list) {
+    const k = f.device_id ? "d:" + f.device_id : "u:" + (f.user_id ?? f.user_name ?? "");
+    if (!g.has(k)) g.set(k, { k, files: [], dev: f.device_id, name: f.device_id ? f.device_name || devLabel(f.device_id) : f.user_name || "(unknown user)", at: 0 });
+    const x = g.get(k);
+    x.files.push(f); x.at = Math.max(x.at, f.created_at || 0);
+  }
+  return [...g.values()].sort((a, b) => b.at - a.at).map((x) => {
+    const id = scope + "|" + x.k, open = !!GOPEN[id], n = x.files.length;
+    return `<tr class="grp-h${open ? " open" : ""}" data-gk="${esc(id)}"><td colspan="${ncol}"><span class="grp-c">▸</span>
+        <span class="pill ${x.dev ? "cyan" : "violet"}">${x.dev ? "device" : "user"}</span> <b>${esc(x.name)}</b>${x.dev && x.name !== x.dev ? ` <span class="small muted mono">${esc(x.dev)}</span>` : ""}
+        <span class="small muted">· ${n} file${n === 1 ? "" : "s"} · last ${esc(when(x.at))}</span></td></tr>`
+      + rowsOf(x.files).replace(/<tr(?=[\s>])/g, `<tr data-gm="${esc(id)}"${open ? "" : " hidden"}`);
+  }).join("");
+}
+document.addEventListener("click", (ev) => {
+  const h = ev.target.closest("tr.grp-h");
+  if (!h) return;
+  const id = h.dataset.gk, open = !GOPEN[id];
+  if (open) GOPEN[id] = 1; else delete GOPEN[id];
+  try { localStorage.setItem("epd_gopen", JSON.stringify(GOPEN)); } catch { /* still works for this visit */ }
+  h.classList.toggle("open", open);
+  h.parentNode.querySelectorAll(`tr[data-gm="${CSS.escape(id)}"]`).forEach((r) => { r.hidden = !open; });
+});
 
 uploadBox($("#f-upload"), $("#up-file"), $("#up-label"), "Choose or drop .bin files", $("#up-msg"),
   (f) => "/api/files?name=" + encodeURIComponent(f.name), () => refresh());

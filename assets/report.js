@@ -933,16 +933,13 @@ function rpPubCell(f) {
 }
 const rpZoneName = (z) => (RP_ZONES.find((x) => x[0] === z) || [z, z])[1];
 async function loadRpt() {
+  if (view === "rset") return loadRset();                // settings tab (2026-12-09): same callers reload it
   const k = RP.kind, name = RP_KIND_NAME[k];
   $("#rpt-title").textContent = name;
   $("#rpt-note").textContent = me.role === "service"
     ? `${name} data read by Service devices. Open a report and download it as PDF.`
     : `${name} data read by devices (zone = role of the person who paired the device) and files uploaded here. Open a report and download it as PDF.`;
   $("#rpt-up").hidden = !canEdit();
-  $("#rpt-admin").hidden = !canManage();
-  $("#rpt-admin-title").textContent = name + " settings";
-  $("#rp-mimport-l").hidden = !(k === "pwrs" && canManage());
-  $("#rp-wipe").hidden = !isSuper();
   const r = await api("/api/rp/files?kind=" + k);                       // every 10 s: the model lists only when they changed (D1 rows read)
   if (!RP.models || r.gen !== RP.gen) await rpLoadLists(true);
   RP.gen = r.gen;
@@ -952,18 +949,29 @@ async function loadRpt() {
   $("#rpt-zones").innerHTML = zones.map(([z, t]) => `<button type="button" role="tab" data-zone="${z}" class="${z === RP.zone ? "on" : ""}">${t}
       <span class="cnt">${RP.list.filter((f) => f.zone === z).length}</span></button>`).join("");
   const rows = RP.list.filter((f) => f.zone === RP.zone);
-  $("#rpt-rows").innerHTML = rows.length ? rows.map((f) => `<tr>
+  // (2026-12-09) grouped: device files by device, uploads by the person who uploaded (groups start closed)
+  const rowsOf = (l) => l.map((f) => `<tr>
       <td class="name">${esc(f.name)}</td>
       <td class="c">${f.model_name ? esc(f.model_name) : f.rp_key ? `<span class="small muted">unknown ${esc(f.rp_key)}</span>` : '<span class="small muted">-</span>'}</td>
       <td class="c">${rpPubCell(f)}</td>
-      <td class="c small">${esc(rpZoneName(f.zone))}</td>
-      <td class="c small">${f.device_id ? esc(f.device_name || devLabel(f.device_id)) : esc(f.user_name || "-")}</td>
       <td class="c small">${esc(when(f.created_at))}</td>
       <td class="act"><a class="btn sm primary" href="#report-${f.id}">Report</a>${canEdit()
         ? `<button class="btn sm" data-rdl="${f.id}" type="button">Download .bin</button><button class="btn sm danger" data-rdel="${f.id}" type="button">Delete</button>` : ""}</td>
-    </tr>`).join("")
-    : `<tr><td colspan="7" class="empty">No ${name} data in this zone yet.</td></tr>`;
-  if (canManage()) rqLoad().then(rpAdminList).catch((e) => toast(errText(e), true));
+    </tr>`).join("");
+  $("#rpt-rows").innerHTML = rows.length ? groupRows(rows, k + "|" + RP.zone, 5, rowsOf)
+    : `<tr><td colspan="5" class="empty">No ${name} data in this zone yet.</td></tr>`;
+  rqBadges();
+}
+/* (2026-12-09) Settings tab (ADMIN / Extra ADMIN): ADC / PWRs switch, import / export, approvals, families and models */
+async function loadRset() {
+  const k = RP.kind, name = RP_KIND_NAME[k];
+  $("#rpt-admin-title").textContent = name + " settings";
+  document.querySelectorAll("#rset-kinds a").forEach((a) => a.classList.toggle("on", a.dataset.kind === k));
+  $("#rp-mimport-l").hidden = k !== "pwrs";
+  $("#rp-wipe").hidden = !isSuper();
+  await rpLoadLists(true);
+  await rqLoad();
+  await rpAdminList();
   rqBadges();
 }
 $("#rpt-zones").addEventListener("click", (ev) => {

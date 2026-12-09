@@ -73,7 +73,7 @@ async function openFamily(id) {
     FE = { id, fam, P: feClone(fam.draft || pub || {}), name: fam.name, grp: fam.grp || "", base: fam.updated_at, dirty: false, lock: lf ? lf.pending_req || 0 : 0,
       tab: FE.id === id ? FE.tab : "general", gi: FE.id === id ? FE.gi || 0 : 0, files: null, bytes: {}, check: { E: [], W: [] } };
     RP.kind = fam.kind; setTab(fam.kind);
-    $("#fe-back").href = "#" + fam.kind; $("#fe-back").textContent = "← " + RP_KIND_NAME[fam.kind] + " settings";
+    $("#fe-back").href = "#settings-" + fam.kind; $("#fe-back").textContent = "← " + RP_KIND_NAME[fam.kind] + " settings";
     msg(m, "");
     feTabs(); feDraw(); feState(); feCheckShow();
     fePrevInit().catch((e) => msg($("#fe-pmsg"), errText(e), "err"));

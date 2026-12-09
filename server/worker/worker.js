@@ -949,7 +949,7 @@ async function rpFiles(req, env, u, url) {
   const kind = url.searchParams.get("kind");
   if (!RP_KINDS.includes(kind)) return fail(req, 400, "bad_request");
   const r = await env.DB.prepare(
-    `SELECT f.id, f.name, f.size, f.source, f.device_id, f.created_at, f.rp_kind, f.rp_key, f.rp_gen, d.name AS device_name, pu.role AS pair_role, u.name AS user_name,
+    `SELECT f.id, f.name, f.size, f.source, f.device_id, f.created_at, f.rp_kind, f.rp_key, f.rp_gen, d.name AS device_name, pu.role AS pair_role, f.user_id, u.name AS user_name,
             m.name AS model_name
        FROM files f LEFT JOIN devices d ON d.id = f.device_id LEFT JOIN users pu ON pu.id = d.paired_by LEFT JOIN users u ON u.id = f.user_id
        LEFT JOIN rp_models m ON m.kind = ? AND m.key = f.rp_key
@@ -1095,7 +1095,7 @@ async function unpairDevice(req, env, id) {
 // ---------- routes: files + jobs (web) ----------
 async function listFiles(req, env, u) {
   const r = await env.DB.prepare(
-    `SELECT f.id, f.name, f.size, f.preset, f.sum, f.sum_ok, f.source, f.device_id, f.created_at, f.rp_kind, u.name AS user_name, d.name AS device_name
+    `SELECT f.id, f.name, f.size, f.preset, f.sum, f.sum_ok, f.source, f.device_id, f.created_at, f.rp_kind, f.user_id, u.name AS user_name, d.name AS device_name
        FROM files f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN devices d ON d.id = f.device_id
       ${u.role === "service" ? `WHERE f.device_id IN (${SVC_DEVS})` : ""}
       ORDER BY f.created_at DESC LIMIT 300`).all();
