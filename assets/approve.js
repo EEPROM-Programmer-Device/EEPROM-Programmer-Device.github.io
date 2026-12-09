@@ -109,6 +109,12 @@ async function rqBadges() {                               // number on the ADC /
   }
 }
 
+document.addEventListener("click", async (ev) => {           // new master file waiting in a request (ADMIN only)
+  const b = ev.target.closest("button[data-rqmst]");
+  if (!b) return;
+  try { const r = await api("/api/rp/stage/" + b.dataset.rqmst, { blob: true }); rpSaveBlob(r.blob, r.name || b.dataset.rqmst.split("/")[1] + "_new.bin"); }
+  catch (e) { toast(errText(e), true); }
+});
 /* ---------- open one request: what changes + preview + Approve / Reject / Cancel / Override ---------- */
 function rqDiff(a, b, path = "", out = []) {             // [path, old, new] of every leaf that differs
   if (out.length > 400) return out;
@@ -131,7 +137,13 @@ function rqOpsTable(q) {
     const ov = (t) => { try { return JSON.parse(t || "{}"); } catch { return {}; } };
     const before = o.old ? { key: o.old.key, name: o.old.name, family: famName(o.old.family_id), overrides: ov(o.old.overrides) } : {};
     const after = o.op === "delete" ? {} : { key: o.key, name: o.name, family: famName(o.family_id), overrides: ov(o.overrides) };
-    return `<h4 class="fe-h">${{ add: "Add", edit: "Edit", delete: "Delete" }[o.op]} <span class="mono">${esc(o.key)}</span> · ${esc(o.name || (o.old || {}).name || "")}</h4>
+    if (o.old && o.old.master_size) before.master = o.old.master_size + " B";      // PWRs master .bin (2026-12-09)
+    if (o.op !== "delete") {
+      if (o.master && o.master.stage) after.master = "new file " + o.master.size + " B";
+      else if (o.master !== "delete" && before.master) after.master = before.master;
+    }
+    return `<h4 class="fe-h">${{ add: "Add", edit: "Edit", delete: "Delete" }[o.op]} <span class="mono">${esc(o.key)}</span> · ${esc(o.name || (o.old || {}).name || "")}
+        ${o.master && o.master.stage ? `<button type="button" class="btn sm" data-rqmst="${esc(o.master.stage)}/${esc(o.key)}">Download new master</button>` : ""}</h4>
       ${rqDiffTable(rqDiff(before, after))}`;
   }).join("");
 }

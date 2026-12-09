@@ -129,6 +129,9 @@ const ERR = {
   super_only: "Only the Extra ADMIN can do this.",
   not_reviewer: "You are not one of the approvers of this request.",
   not_pending: "This request is already finished.",
+  empty_name: "Type a name.",
+  master_gone: "The new master file is no longer on the server (over 30 days or removed). Upload it again.",
+  requests_waiting: "Requests of this kind are still waiting. Finish or cancel them first.",
   no_change: "Nothing changed.",
 };
 const errText = (e) => ERR[e.code] || (e.code ? "Error: " + e.code : String(e));
@@ -294,6 +297,17 @@ function signOut() {
   showAuth("login");
 }
 $("#btn-out").addEventListener("click", signOut);
+
+/* (2026-12-09) change my name: shown everywhere the web says who did something (paired by, added by, approvals) */
+$("#btn-name").addEventListener("click", () => ask("Change name",
+  `<label class="form">Name<input name="nm" maxlength="60" required value="${esc(me.name || "")}" autocomplete="name"></label>
+   <p class="hint">Email stays the same: ${esc(me.email)}</p><p id="dlg-msg" class="msg"></p>`,
+  { ok: "Save", onOk: async (f) => {
+    try {
+      const r = await api("/api/me", { method: "POST", json: { name: f.nm.value } });
+      me.name = r.name; store(K_USER, JSON.stringify(me)); roleUi(); toast("Name changed"); return "";
+    } catch (e) { return errText(e); }
+  } }));
 
 $("#btn-pass").addEventListener("click", () => ask("Change password",
   `<label class="form">Current password<input name="old" type="password" autocomplete="current-password" required></label>
@@ -963,6 +977,7 @@ async function loadUsers() {
     let act = "";
     if (mine && u.reset_at) act += btn("data-rsok", "Allow new password", "primary") + btn("data-rsno", "Refuse");
     if (mine) {
+      act += btn("data-uname", "Rename");
       if (u.status !== "approved") act += btn("data-approve", "Approve");
       if (u.status !== "rejected") act += btn("data-reject", u.status === "pending" ? "Reject" : "Block");
       act += btn("data-udel", "Delete", "danger");
@@ -992,7 +1007,7 @@ $("#user-rows").addEventListener("change", async (ev) => {
 $("#user-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
-  const id = Number(b.dataset.approve || b.dataset.reject || b.dataset.udel || b.dataset.rsok || b.dataset.rsno);
+  const id = Number(b.dataset.approve || b.dataset.reject || b.dataset.udel || b.dataset.rsok || b.dataset.rsno || b.dataset.uname);
   const u = users.find((x) => x.id === id);
   if (!u) return;
   try {
@@ -1001,6 +1016,15 @@ $("#user-rows").addEventListener("click", async (ev) => {
         <label class="form">Role<select name="role">${roleOpts("service")}</select></label><p id="dlg-msg" class="msg"></p>`,
         { ok: "Approve", onOk: async (f) => {
           try { await api("/api/admin/users/" + id, { method: "POST", json: { status: "approved", role: f.role.value } }); return ""; }
+          catch (e) { return errText(e); }
+        } });
+      if (!ok) return;
+    }
+    if (b.dataset.uname) {
+      const ok = await ask("Rename user", `<p class="mono">${esc(u.email)}</p>
+        <label class="form">Name<input name="nm" maxlength="60" required value="${esc(u.name || "")}"></label><p id="dlg-msg" class="msg"></p>`,
+        { ok: "Save", onOk: async (f) => {
+          try { await api("/api/admin/users/" + id, { method: "POST", json: { name: f.nm.value } }); return ""; }
           catch (e) { return errText(e); }
         } });
       if (!ok) return;

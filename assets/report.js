@@ -35,6 +35,17 @@ const RP_ADC_STOCK = { addr: 0xF55, pad: [4, 4, 2] };                           
 const rpProfileFor = (base, ov = {}) => rpMerge(rpMerge(base, (base.variants || {})[ov.variant] || {}), ov);
 /* PWRs: drawing no. beside the checksum; the place comes from each PWRs family (size + ident) - same rule as the Worker */
 const RP_PW_LET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+function rpSaveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function rpB64(u8) {                                     // bytes -> base64 (master files to /api/rp/stage)
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+const rpComp = (m) => ((m && m.overrides && m.overrides.ident) || {}).comp || "";   // PWRs compressor software name: per model (2026-12-09)
 function rpPwrsDetect(b) {
   const seen = new Set();
   let first = null, fits = 0;
@@ -346,18 +357,31 @@ async function reportDraw() {
   const P = rpProfileFor(base, m.overrides || {});
   msg(msgEl, fam.profile && Object.keys(fam.profile).length ? "" : `Family ${fam.name} is not published: showing its draft.`, fam.profile && Object.keys(fam.profile).length ? "" : "warn");
   RP.model = m;
-  box.innerHTML = rpRender(P, b, { file: RP.file, model: m, sku: $("#rp-sku").value });
+  let master = null;                                     // PWRs: the model's master .bin = "Master" column of the Software table (ADMIN only)
+  if (RP.kind === "pwrs" && canManage() && m.master_size) {
+    const k = m.id + "/" + m.master_at;
+    try {
+      if (!RP.mst || RP.mst.k !== k) RP.mst = { k, b: new Uint8Array(await (await api("/api/rp/masters/" + m.id, { blob: true })).blob.arrayBuffer()) };
+      master = RP.mst.b;
+    } catch { master = null; }
+  }
+  box.innerHTML = rpRender(P, b, { file: RP.file, model: m, sku: $("#rp-sku").value, master });
   rpFit();
 }
 /* PWRs software: Main / Compressor version from the traceability byte (upper 4 bits main, lower 4 bits comp),
-   EEPROM = drawing no. + group. Master = the model's master (no master .bin on the web yet: main / comp "-") */
+   EEPROM = drawing no. + group. Main name = the family (software), compressor name = the model.
+   Master = the same bytes of the model's master .bin (ADMIN only; none = "-", EEPROM = model key) */
 const rpPwVer = (name, v) => (!v ? "-" : (name || "") + (v < 10 ? String(v) : String.fromCharCode(55 + v)));   // 10 = A ...
 function rpPwSoft(P, b, info) {
-  const id = P.ident, v = b[rpN(id.ver)] ?? 0, d = rpN(id.dwg), g = rpN(id.grp);
-  const n = (b[d] << 16) | (b[d + 1] << 8) | b[d + 2];
-  const chip = n && n <= 9999999 ? "HH" + String(n).padStart(7, "0") + (RP_PW_LET[b[g] - 1] || "") : "-";
-  const mk = info.model && info.model.key ? info.model.key : "-";
-  const rows = [["Main", "-", rpPwVer(id.main, v >> 4)], ["Compressor", "-", rpPwVer(id.comp, v & 15)], ["EEPROM", mk, chip]];
+  const id = P.ident, comp = rpComp(info.model);
+  const soft = (x) => {
+    const v = x[rpN(id.ver)] ?? 0, d = rpN(id.dwg), g = rpN(id.grp), n = (x[d] << 16) | (x[d + 1] << 8) | x[d + 2];
+    return [rpPwVer(id.main, v >> 4), rpPwVer(comp, v & 15), n && n <= 9999999 ? "HH" + String(n).padStart(7, "0") + (RP_PW_LET[x[g] - 1] || "") : "-"];
+  };
+  const r = soft(b), mk = info.model && info.model.key ? info.model.key : "-";
+  const ms = info.master ? soft(info.master) : ["-", "-", mk];
+  if (ms[2] === "-") ms[2] = mk;
+  const rows = [["Main", ms[0], r[0]], ["Compressor", ms[1], r[1]], ["EEPROM", ms[2], r[2]]];
   const td = (x, m) => `<td class="mono${m !== "-" && x !== "-" && x !== m ? " rp-old" : ""}">${esc(x)}</td>`;
   return `<table class="rp-tbl rp-sw rp-pwsw"><thead><tr><th>Software</th><th>Master</th><th>Read</th></tr></thead>
     <tbody>${rows.map(([k, m, r]) => `<tr><th>${k}</th><td class="mono">${esc(m)}</td>${td(r, m)}</tr>`).join("")}</tbody></table>`;
@@ -368,8 +392,8 @@ function rpIdentCard(P, fam, m, det) {
   return `<div class="rp-page"><table class="rp-tbl rp-ident"><tbody>
     ${row("Model", esc(m.name))}${row("Model key", `<span class="mono">${esc(m.key)}</span>`)}
     ${row("Read from the chip", det ? `<span class="mono">${esc(det.chip)}</span>` : "- (model picked by hand)")}
-    ${row("Family", esc(fam.name) + (fam.version ? ` v${fam.version}.${fam.minor || 0}` : " (draft)"))}
-    ${m.overrides?.variant ? row("Variant", esc(m.overrides.variant)) : ""}
+    ${row(RP.kind === "pwrs" ? "Software" : "Family", esc(fam.name) + (fam.version ? ` v${fam.version}.${fam.minor || 0}` : " (draft)"))}
+    ${fam.grp ? row("Series", esc(fam.grp)) : ""}${rpComp(m) ? row("Compressor software", esc(rpComp(m))) : ""}
     ${row("EEPROM size", (P.size || RP.bytes.length) + " B")}
     ${row("Checksum / drawing no. / group at", [id.sum, id.dwg, id.grp].map((x) => esc(x || "-")).join(" / "))}
   </tbody></table></div>`;
@@ -515,6 +539,63 @@ $("#rp-import").addEventListener("change", async (ev) => {
     RQ.approvers = null; loadRpt();
   } catch (e) { msg($("#rp-admin-msg"), e instanceof SyntaxError ? "Not a JSON file." : errText(e), "err"); }
 });
+/* PWRs master files (2026-12-09): {format: "epd-pwrs-masters", masters: [{key, data: base64}]} -> staged in parts -> ONE request
+   (edit of each model with its new master). Keys with no model on the web are skipped */
+$("#rp-mimport").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  const am = $("#rp-admin-msg");
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.format !== "epd-pwrs-masters" || !Array.isArray(data.masters)) return msg(am, "Not a masters file (format epd-pwrs-masters).", "err");
+    await rpLoadLists(true);
+    const mods = new Map(RP.models.filter((x) => x.kind === "pwrs").map((x) => [x.key, x]));
+    const ok = [], noModel = [], badSize = [];
+    for (const it of data.masters) {
+      const m = mods.get(String(it.key || "").toUpperCase());
+      if (!m) { noModel.push(it.key); continue; }
+      const fam = RP.families.find((x) => x.id === m.family_id), n = atob(String(it.data || "")).length;
+      if (fam && fam.size && n !== Number(fam.size)) { badSize.push(it.key); continue; }
+      ok.push([m, it.data]);
+    }
+    if (!ok.length) return msg(am, `No master to send: ${noModel.length} key(s) have no model on the web${badSize.length ? `, ${badSize.length} with the wrong size` : ""}.`, "warn");
+    const users = await rqApprovers();
+    let send = null;
+    const p = ask("Import masters", `<p><b>${ok.length}</b> master file(s) match a model. They go in <b>one request</b>; each model gets its master when it is approved.</p>
+      ${noModel.length ? `<p class="muted small">${noModel.length} key(s) have no model on the web and are skipped (import the models first).</p>` : ""}
+      ${badSize.length ? `<p class="muted small">${badSize.length} file(s) have a size that does not match their software and are skipped: ${esc(badSize.slice(0, 10).join(", "))}${badSize.length > 10 ? " …" : ""}</p>` : ""}
+      ${rqFields(users, "the masters")}<p id="dlg-msg" class="msg"></p>`, { ok: "Send", onOk: (f) => { const s2 = rqRead(f); if (typeof s2 === "string") return s2; send = s2; return ""; } });
+    $("#dlg").classList.add("dlg-wide"); rqWire();
+    const go = await p; $("#dlg").classList.remove("dlg-wide");
+    if (!go) return;
+    let stage = "";
+    for (let i = 0; i < ok.length; i += 50) {
+      msg(am, `Uploading masters ${i + 1}-${Math.min(i + 50, ok.length)} / ${ok.length}…`);
+      stage = (await api("/api/rp/stage?kind=pwrs", { method: "POST", json: { stage, items: ok.slice(i, i + 50).map(([m, d]) => ({ key: m.key, data: d })) } })).stage;
+    }
+    msg(am, "Sending the request…");
+    const r = await api("/api/rp/import?kind=pwrs", { method: "POST", json: { models: ok.map(([m]) => ({ kind: "pwrs", key: m.key, name: m.name, family: m.family_name,
+      overrides: m.overrides || {}, master: { stage } })), ...send } });
+    msg(am, `${r.models} master(s) ${r.applied ? "applied (override)" : "sent for approval"}` + (r.same ? `, ${r.same} unchanged` : "") +
+      (r.skipped.length ? `, skipped: ${r.skipped.slice(0, 10).join(", ")}${r.skipped.length > 10 ? " …" : ""}` : ""), r.skipped.length ? "warn" : "ok");
+    RQ.approvers = null; loadRpt();
+  } catch (e) { msg(am, e instanceof SyntaxError ? "Not a JSON file." : errText(e), "err"); }
+});
+/* Extra ADMIN: delete every family / model / master / request of this kind (before importing a new layout). Report files stay */
+$("#rp-wipe").addEventListener("click", async () => {
+  const K = RP.kind.toUpperCase(), name = RP_KIND_NAME[RP.kind];
+  const ok = await ask(`Delete all ${name} settings?`, `<p>Every ${esc(name)} family / software, model, master .bin and request (also the finished ones) is deleted. Report files stay;
+      their model is found again after you import new settings. <b>This cannot be undone</b> — Export JSON first if you may need it.</p>
+    <label class="form">Type <b class="mono">${K}</b> to confirm<input name="cf" autocomplete="off" required></label><p id="dlg-msg" class="msg"></p>`,
+    { ok: "Delete all", danger: true, onOk: async (f) => {
+      if (f.cf.value.trim() !== K) return `Type ${K} to confirm.`;
+      try { await api("/api/rp/wipe?kind=" + RP.kind, { method: "POST", json: { confirm: K } }); return ""; } catch (e) { return errText(e); }
+    } });
+  if (!ok) return;
+  toast(`${name} settings deleted`);
+  RP.models = null; RQ.approvers = null; loadRpt();
+});
 $("#rp-export").addEventListener("click", async () => {
   try {
     const data = await api("/api/rp/export?kind=" + RP.kind);
@@ -526,31 +607,49 @@ $("#rp-export").addEventListener("click", async () => {
   } catch (e) { toast(errText(e), true); }
 });
 RP.open = new Set();                                      // families opened in the settings list
+RP.openG = new Set();                                     // PWRs series opened (tree: series -> software -> models)
 async function rpAdminList() {
   if (!canManage()) return;
   await rpLoadLists();                                  // loadRpt already reloaded them if they changed (D1 rows read)
+  const pw = RP.kind === "pwrs";
   const fams = RP.families.filter((f) => f.kind === RP.kind);
   const modsOf = (fid) => RP.models.filter((m) => m.kind === RP.kind && m.family_id === fid);
   const hidN = (m) => ((m.overrides || {}).hide || []).length;
-  $("#rp-fam-rows").innerHTML = fams.length ? fams.map((f) => {
+  $("#rp-famcol").textContent = pw ? "Series / software" : "Family";
+  const famRows = (f, shown) => {
     const mods = modsOf(f.id), open = RP.open.has(f.id);
-    return `<tr class="rp-fam${open ? " open" : ""}" data-fam="${f.id}">
+    const mrow = pw
+      ? (m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td><td class="mono">${esc(rpComp(m) || "-")}</td>
+        <td class="small">${m.master_size ? `<button class="btn sm" data-rpmdl="${m.id}" type="button" title="Updated ${esc(when(m.master_at))}">⬇ ${m.master_size} B</button>` : "-"}</td>
+        <td class="small">${esc(m.user_name || "-")}</td>`
+      : (m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td>
+        <td class="small">${hidN(m) ? hidN(m) + " item" + (hidN(m) > 1 ? "s" : "") : "-"}${(m.overrides || {}).series || (m.overrides || {}).volt ? ' <span class="pill violet" title="' + esc(JSON.stringify({ series: m.overrides.series, volt: m.overrides.volt })) + '">+ sensor / volt</span>' : ""}</td>
+        <td class="small">${esc(m.user_name || "-")}</td>`;
+    const nc = pw ? 6 : 5;
+    return `<tr class="rp-fam${open ? " open" : ""}${pw ? " rp-soft" : ""}" data-fam="${f.id}" ${shown ? "" : "hidden"}>
       <td class="name"><span class="rp-caret">▸</span> ${esc(f.name)}</td>
       <td class="c">${mods.length}</td>
       <td class="c">${f.version ? rpFamVer(f) : "-"}</td><td class="c">${f.has_draft ? '<span class="pill amber">draft</span>' : "-"}</td>
       <td class="c small">${esc(f.updated_by_name || "-")}</td>
       <td class="act"><a class="btn sm" href="#family-${f.id}">Edit</a>${rqFamWaiting(f.id) ? `<button class="btn sm" data-rqopen="${rqFamWaiting(f.id).id}" type="button" title="Publish is waiting for approval: the draft is locked">⏳ Waiting</button>`
         : f.has_draft ? `<button class="btn sm primary" data-rppub="${f.id}" type="button">Publish…</button>` : ""}</td></tr>
-    <tr class="rp-sub" ${open ? "" : "hidden"}><td colspan="6"><table class="rp-mtbl">
-      <thead><tr><th>Model key</th><th>Name</th><th>Hidden on report</th><th>Updated by</th><th></th></tr></thead>
-      <tbody>${mods.map((m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td>
-        <td class="small">${hidN(m) ? hidN(m) + " item" + (hidN(m) > 1 ? "s" : "") : "-"}${(m.overrides || {}).series || (m.overrides || {}).volt ? ' <span class="pill violet" title="' + esc(JSON.stringify({ series: m.overrides.series, volt: m.overrides.volt })) + '">+ sensor / volt</span>' : ""}</td>
-        <td class="small">${esc(m.user_name || "-")}</td>
+    <tr class="rp-sub" ${open && shown ? "" : "hidden"}><td colspan="6"><table class="rp-mtbl">
+      <thead><tr><th>Model key</th><th>Name</th>${pw ? "<th>Compressor</th><th>Master .bin</th>" : "<th>Hidden on report</th>"}<th>Updated by</th><th></th></tr></thead>
+      <tbody>${mods.map((m) => `${mrow(m)}
         <td class="act">${rqModelWaiting(m) ? `<button class="btn sm" data-rqopen="${rqModelWaiting(m).id}" type="button" title="A change of this model is waiting for approval">⏳ Waiting</button>`
           : `<button class="btn sm" data-rpmed="${m.id}" type="button">Edit</button><button class="btn sm danger" data-rpmdel="${m.id}" type="button">Delete…</button>`}</td></tr>`).join("")
-        || `<tr><td colspan="5" class="empty">No models in ${esc(f.name)} yet.</td></tr>`}
-      <tr><td colspan="5"><button class="btn sm" data-rpmadd="${f.id}" type="button">+ Add model to ${esc(f.name)}</button></td></tr></tbody></table></td></tr>`;
-  }).join("") : `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} settings yet. Import a JSON file.</td></tr>`;
+        || `<tr><td colspan="${nc}" class="empty">No models in ${esc(f.name)} yet.</td></tr>`}
+      <tr><td colspan="${nc}"><button class="btn sm" data-rpmadd="${f.id}" type="button">+ Add model to ${esc(f.name)}</button></td></tr></tbody></table></td></tr>`;
+  };
+  if (!fams.length) { $("#rp-fam-rows").innerHTML = `<tr><td colspan="6" class="empty">No ${RP_KIND_NAME[RP.kind]} settings yet. Import a JSON file.</td></tr>`; return; }
+  if (!pw) { $("#rp-fam-rows").innerHTML = fams.map((f) => famRows(f, true)).join(""); return; }
+  const groups = new Map();                              // PWRs: series (family.grp) -> software (families) -> models
+  for (const f of fams) { const g = f.grp || "(no series)"; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); }
+  $("#rp-fam-rows").innerHTML = [...groups].map(([g, list]) => {
+    const open = RP.openG.has(g), nm = list.reduce((n, f) => n + modsOf(f.id).length, 0);
+    return `<tr class="rp-grp${open ? " open" : ""}" data-grp="${esc(g)}"><td class="name" colspan="6"><span class="rp-caret">▸</span> <b>${esc(g)}</b>
+        <span class="small muted">${list.length} software · ${nm} model${nm === 1 ? "" : "s"}</span></td></tr>` + list.map((f) => famRows(f, open)).join("");
+  }).join("");
 }
 
 /* add / edit a model: key read from the chip (ADC = stock no. 5 digits, PWRs = EEPROM drawing no.) -> family.
@@ -561,6 +660,7 @@ async function rpModelDialog(m = {}) {
   const fams = RP.families.filter((f) => f.kind === kind);
   if (!fams.length) { toast(`No ${name} family yet. Import a JSON file in ${name} settings first.`, true); return false; }
   const adc = kind === "adc";
+  if (!adc) return rpPwModelDialog(m, fams);
   const keyHelp = adc ? "5 digits = first 5 of the main stock no. read from the chip (e.g. 61531)" : "EEPROM drawing no. read from the chip (e.g. HH0009122B)";
   let users;
   try { users = await rqApprovers(); } catch (e) { toast(errText(e), true); return false; }
@@ -624,6 +724,67 @@ async function rpModelDialog(m = {}) {
   $("#dlg").classList.remove("dlg-wide");
   return done;
 }
+/* PWRs model (2026-12-09): graphs belong to the software (family), the model only has its key, name, software,
+   compressor software name and master .bin (for Write later). Master changes need approval like the rest; only ADMIN see masters */
+async function rpPwModelDialog(m, fams) {
+  let users;
+  try { users = await rqApprovers(); } catch (e) { toast(errText(e), true); return false; }
+  const ov0 = m.overrides || {}, groups = new Map();
+  for (const f of fams) { const g = f.grp || "(no series)"; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); }
+  const opts = [...groups].map(([g, list]) => `<optgroup label="${esc(g)}">${list.map((f) =>
+    `<option value="${f.id}"${f.id === m.family_id ? " selected" : ""}>${esc(f.name)}${f.version ? "" : " (not published)"}</option>`).join("")}</optgroup>`).join("");
+  let file = null;
+  const saved = ask(m.id ? "Edit PWRs model" : "Add PWRs model", `
+    <label class="form">Model key <span class="hint">EEPROM drawing no. read from the chip (e.g. HH0009122B)</span>
+      <input name="key" required value="${esc(m.key || "")}" maxlength="20" pattern="[A-Za-z0-9]{4,20}" autocomplete="off"></label>
+    <label class="form">Name <span class="hint">model name on the report</span>
+      <input name="name" required maxlength="60" value="${esc(m.name || "")}" autocomplete="off"></label>
+    <label class="form">Software <span class="hint">its graphs and EEPROM map are used for this model</span><select name="fam">${opts}</select></label>
+    <label class="form">Compressor software <span class="hint">name before the version digit read from the chip, e.g. KQ → KQ1 (empty = the digit only)</span>
+      <input name="comp" maxlength="20" value="${esc(rpComp(m))}" autocomplete="off"></label>
+    <div class="form"><span>Master .bin <span class="hint">this model's master (for Write later). Only ADMIN / Extra ADMIN see it</span></span>
+      <div class="rp-mst">${m.master_size ? `<span>Now: ${m.master_size} B, ${esc(when(m.master_at))}</span> <button type="button" class="btn sm" id="rp-mst-dl">Download</button>` : "<span>Now: none</span>"}
+        <label class="btn sm"><input type="file" name="mfile" accept=".bin,application/octet-stream" hidden>Choose new .bin</label>
+        <span id="rp-mst-new" class="small"></span>
+        ${m.master_size ? '<label class="small"><input type="checkbox" name="mdel"> remove the master</label>' : ""}</div></div>
+    ${rqFields(users, "this model change")}
+    <p id="dlg-msg" class="msg"></p>`,
+    { ok: "Send", onOk: async (f) => {
+      const send = rqRead(f);
+      if (typeof send === "string") return send;
+      const fam = RP.families.find((x) => x.id === Number(f.fam.value)), key = f.key.value.trim().toUpperCase();
+      const ov = JSON.parse(JSON.stringify(ov0)), c = f.comp.value.trim();
+      ov.ident = { ...(ov.ident || {}) };
+      if (c) ov.ident.comp = c; else delete ov.ident.comp;
+      if (!Object.keys(ov.ident).length) delete ov.ident;
+      let master;
+      try {
+        if (file) {
+          if (fam && fam.size && file.length !== Number(fam.size)) return `The master is ${file.length} B but software ${fam.name} is ${fam.size} B.`;
+          master = { stage: (await api("/api/rp/stage?kind=pwrs", { method: "POST", json: { items: [{ key, data: rpB64(file) }] } })).stage };
+        } else if (f.mdel && f.mdel.checked) master = "delete";
+        const json = { kind: "pwrs", key, name: f.name.value.trim(), family_id: Number(f.fam.value), overrides: ov, ...(master ? { master } : {}), ...send };
+        const r = await api("/api/rp/models" + (m.id ? "/" + m.id : ""), { method: m.id ? "PUT" : "POST", json });
+        rqDone(r, (m.id ? "Edit " : "Add ") + key);
+        return "";
+      } catch (e) { return errText(e); }
+    } });
+  $("#dlg").classList.add("dlg-wide"); rqWire();
+  const fi = $("#dlg-form").mfile;
+  fi.addEventListener("change", async () => {
+    const x = fi.files[0];
+    file = x ? new Uint8Array(await x.arrayBuffer()) : null;
+    $("#rp-mst-new").textContent = x ? `New: ${x.name} (${file.length} B) — sent with this request` : "";
+    if (x && (!file.length || file.length > 32768)) { file = null; $("#rp-mst-new").textContent = "File must be 1 byte to 32 KB."; }
+  });
+  const dl = $("#rp-mst-dl");
+  if (dl) dl.addEventListener("click", async () => {
+    try { const r = await api("/api/rp/masters/" + m.id, { blob: true }); rpSaveBlob(r.blob, m.key + ".bin"); } catch (e) { toast(errText(e), true); }
+  });
+  const done = await saved;
+  $("#dlg").classList.remove("dlg-wide");
+  return done;
+}
 /* model overrides as a form: sensor per thermistor series, voltage, and the rest as JSON (hide = the checkboxes) */
 const RP_VOLT = ["vs", "ratio", "peak"];
 function rpOvrSplit(o, P) {                                // -> { sens: {series id: sensor}, volt: {...}, other: {...} }
@@ -682,6 +843,13 @@ $("#rp-mod-add").addEventListener("click", async () => { if (await rpModelDialog
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
   const w = ev.target.closest("button[data-rqopen]");
   if (w) return rqOpen(Number(w.dataset.rqopen));
+  const dl = ev.target.closest("button[data-rpmdl]");
+  if (dl) {
+    const m = RP.models.find((x) => String(x.id) === dl.dataset.rpmdl);
+    try { const r = await api("/api/rp/masters/" + dl.dataset.rpmdl, { blob: true }); rpSaveBlob(r.blob, (m ? m.key : "master") + ".bin"); }
+    catch (e) { toast(errText(e), true); }
+    return;
+  }
   const b = ev.target.closest("button[data-rpmed], button[data-rpmdel], button[data-rpmadd]");
   if (!b) return;
   if (b.dataset.rpmadd) { if (await rpModelDialog({ kind: RP.kind, family_id: Number(b.dataset.rpmadd) })) loadRpt(); return; }
@@ -705,6 +873,8 @@ $("#rp-fam-rows").addEventListener("click", async (ev) => {
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button[data-rppub]");
   if (!b) {                                              // click on a family row = open / close its models
+    const gr = ev.target.closest("tr.rp-grp");
+    if (gr) { const g = gr.dataset.grp; RP.openG.has(g) ? RP.openG.delete(g) : RP.openG.add(g); return rpAdminList(); }
     const tr = ev.target.closest("tr.rp-fam");
     if (!tr || ev.target.closest("button, a")) return;
     const id = Number(tr.dataset.fam);
@@ -743,6 +913,8 @@ async function loadRpt() {
   $("#rpt-up").hidden = !canEdit();
   $("#rpt-admin").hidden = !canManage();
   $("#rpt-admin-title").textContent = name + " settings";
+  $("#rp-mimport-l").hidden = !(k === "pwrs" && canManage());
+  $("#rp-wipe").hidden = !isSuper();
   const r = await api("/api/rp/files?kind=" + k);                       // every 10 s: the model lists only when they changed (D1 rows read)
   if (!RP.models || r.gen !== RP.gen) await rpLoadLists(true);
   RP.gen = r.gen;

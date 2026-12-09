@@ -70,7 +70,7 @@ async function openFamily(id) {
     const fam = (await api("/api/rp/families/" + id)).family;
     const pub = fam.profile && Object.keys(fam.profile).length ? fam.profile : null;
     const lf = (RP.families || []).find((x) => x.id === id);
-    FE = { id, fam, P: feClone(fam.draft || pub || {}), name: fam.name, base: fam.updated_at, dirty: false, lock: lf ? lf.pending_req || 0 : 0,
+    FE = { id, fam, P: feClone(fam.draft || pub || {}), name: fam.name, grp: fam.grp || "", base: fam.updated_at, dirty: false, lock: lf ? lf.pending_req || 0 : 0,
       tab: FE.id === id ? FE.tab : "general", gi: FE.id === id ? FE.gi || 0 : 0, files: null, bytes: {}, check: { E: [], W: [] } };
     RP.kind = fam.kind; setTab(fam.kind);
     $("#fe-back").href = "#" + fam.kind; $("#fe-back").textContent = "← " + RP_KIND_NAME[fam.kind] + " settings";
@@ -106,7 +106,9 @@ function feDraw() {
   const sens = Object.keys(P.sensors || {}), ser = Object.keys(P.series || {});
   if (FE.tab === "general") {
     b.innerHTML = `<div class="fe-grid">
-      ${feField("Family name", `<input id="fe-name" value="${esc(FE.name)}" maxlength="40">`)}
+      ${FE.fam.kind === "pwrs" ? feField("Software name", `<input id="fe-name" value="${esc(FE.name)}" maxlength="40">`, "e.g. RX-20HNB1")
+          + feField("Series (tree)", `<input id="fe-grp" value="${esc(FE.grp)}" maxlength="40">`, "e.g. HNB: groups the software in the list")
+        : feField("Family name", `<input id="fe-name" value="${esc(FE.name)}" maxlength="40">`)}
       ${feField("EEPROM size", feIn(["size"], "num", { ph: "4096" }), "bytes")}
       ${feField("Thermistor supply", feIn(["vsupply"], "num", { ph: "5" }), "V")}
     </div>
@@ -115,10 +117,10 @@ function feDraw() {
       ${feField("Drawing no. at", feIn(["ident", "dwg"], "hex", { ph: "0x3FA" }), "3 bytes")}
       ${feField("Group at", feIn(["ident", "grp"], "hex", { ph: "0x3FD" }), "1 byte")}
     </div>
-    <h4 class="fe-h">Software version <span class="hint">traceability byte: upper 4 bits = main, lower 4 bits = compressor (1-9, 10 = A ...); empty address = no Software table</span></h4><div class="fe-grid">
+    <h4 class="fe-h">Software version <span class="hint">traceability byte: upper 4 bits = main, lower 4 bits = compressor (1-9, 10 = A ...); empty address = no Software table.
+      The compressor name differs per model: set it in Edit model</span></h4><div class="fe-grid">
       ${feField("Version at", feIn(["ident", "ver"], "hex", { ph: "0x405" }), "1 byte")}
       ${feField("Main name", feIn(["ident", "main"], "text", { ph: "HNB" }), "e.g. HNB -> HNB1")}
-      ${feField("Compressor name", feIn(["ident", "comp"], "text", { ph: "KQ" }), "e.g. KQ -> KQ1")}
     </div>` : ""}
     <h4 class="fe-h">Log (graphs)</h4><div class="fe-grid">
       ${feField("Points", feIn(["log", "points"], "num", { ph: "252" }), "per series")}
@@ -277,6 +279,7 @@ function feCheck(P) {
   if (FE.fam.kind === "pwrs") {
     const id = P.ident || {};
     addr("general", "Checksum", id.sum, 2); addr("general", "Drawing no.", id.dwg, 3); addr("general", "Group", id.grp); addr("general", "Software version", id.ver, 1, false);
+    if (id.comp) warn("general", `Compressor name "${id.comp}" in the family is not used any more: it is set per model (Edit model). Remove it in the JSON tab.`);
   }
   if (!/\S/.test(FE.name || "")) err("general", "Family name is empty");
   const sens = P.sensors || {};
@@ -373,6 +376,7 @@ function feChanged(redraw = false) {
 $("#fe-body").addEventListener("input", (ev) => {
   const el = ev.target;
   if (el.id === "fe-name") { FE.name = el.value.trim(); return feChanged(); }
+  if (el.id === "fe-grp") { FE.grp = el.value.trim(); return feChanged(); }
   if (!el.dataset.p || el.dataset.ren != null) return;
   if (el.type === "checkbox" || el.tagName === "SELECT") return;   // these use "change"
   const p = JSON.parse(el.dataset.p);
@@ -502,9 +506,10 @@ async function feSave(force = false) {
   const body = { draft: FE.P };
   if (!force) body.base = FE.base;
   if (FE.name !== FE.fam.name) body.name = FE.name;
+  if (FE.grp !== (FE.fam.grp || "")) body.group = FE.grp;
   try {
     const r = await api("/api/rp/families/" + FE.id, { method: "PUT", json: body });
-    FE.base = r.updated_at; FE.fam.name = FE.name; FE.fam.draft = feClone(FE.P); FE.fam.updated_by_name = me.name;
+    FE.base = r.updated_at; FE.fam.name = FE.name; FE.fam.grp = FE.grp; FE.fam.draft = feClone(FE.P); FE.fam.updated_by_name = me.name;
     FE.dirty = false; feState();
     RP.prof = {};                                          // reports load the family again
     return true;
@@ -566,7 +571,7 @@ $("#fe-dup").addEventListener("click", async () => {
       This family stays as it is. Then move models to the new family with Edit model.</p>
     <label class="form">New family name<input name="nm" required maxlength="40" value="${esc(FE.name + " copy")}"></label><p id="dlg-msg" class="msg"></p>`,
     { ok: "Duplicate", onOk: async (f) => {
-      try { id = (await api("/api/rp/families", { method: "POST", json: { kind: FE.fam.kind, name: f.nm.value.trim(), profile: FE.P } })).id; return ""; }
+      try { id = (await api("/api/rp/families", { method: "POST", json: { kind: FE.fam.kind, name: f.nm.value.trim(), group: FE.grp, profile: FE.P } })).id; return ""; }
       catch (e) { return errText(e); }
     } });
   if (!ok || !id) return;

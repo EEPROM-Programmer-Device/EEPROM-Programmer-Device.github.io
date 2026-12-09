@@ -120,7 +120,7 @@
       + ตาราง Software (ไม่บังคับ): <code>ver</code> = ไบต์ version ใน traceability (4 บิตบน = Main, 4 บิตล่าง = Compressor, 1–9 แล้ว 10 = A …),
       <code>main</code> / <code>comp</code> = ชื่อที่ขึ้นหน้าเลข · ไม่ใส่ <code>ver</code> = ไม่มีตาราง · ช่อง Master ของ Main / Compressor ยังเป็น "-" (ยังไม่มีไฟล์ master บนเว็บ) ·
       Read ที่ต่างจาก Master = สีส้ม</td><td><code>{"sum": "0x100", "dwg": "0x0FC", "grp": "0x0FF", "ver": "0x107", "main": "AB", "comp": "CD"}</code></td></tr>
-    <tr><td>variants</td><td>ตัวย่อยของตระกูล (ดูหัวข้อ overrides)</td><td><code>{"RX-00AB1_1": {…}}</code></td></tr>
+    <tr><td>variants</td><td>ตัวย่อยของตระกูล (ADC, ไม่ค่อยใช้ · PWRs ใช้ 1 software = 1 ตระกูลแทน)</td><td><code>{"RX-00AB1_1": {…}}</code></td></tr>
     <tr><td>log.points</td><td>จำนวนจุดของ log แต่ละช่อง (ก้อนละกี่ไบต์)</td><td><code>252</code></td></tr>
     <tr><td>log.count</td><td>address ที่เก็บ "บันทึกไปแล้วกี่จุด" จุดที่เกินจากนี้ถือว่ายังไม่มีข้อมูล</td><td><code>"0x0F00"</code></td></tr>
     <tr><td>log.days / perDay</td><td>จำนวนวันบนแกน X / จุดต่อวัน (ทุก 2 ชม. = 12)</td><td><code>21</code> / <code>12</code></td></tr>
@@ -216,13 +216,16 @@
   "series": { "ambient": { "sensor": "TC2" } },        // รุ่นนี้ใช้เซนเซอร์ ambient คนละตัว
   "volt":   { "vs": 3.3, "ratio": 0.006666667 }        // บอร์ด 3.3 V
 }</code></pre>
-  <h3>ตัวย่อย (variant)</h3>
-  <p>ตระกูลหนึ่งมี software หลายตัวที่ถอดต่างกันเล็กน้อยได้ (เช่น <code>RX-00AB1</code> กับ <code>RX-00AB1_1</code>) · ใส่ความต่างไว้ที่ตระกูลครั้งเดียว แล้วรุ่นบอกแค่ว่าเป็นตัวไหน:</p>
-<pre><code>// profile ของตระกูล
-"variants": { "RX-00AB1": {}, "RX-00AB1_1": { "hide": ["g0:vacuum"], "series": { "ambient": { "sensor": "TC2" } } } }
-// overrides ของรุ่น
-"overrides": { "variant": "RX-00AB1_1" }</code></pre>
-  <p>ลำดับรวม: ตระกูล → ตัวย่อยของรุ่น → overrides ของรุ่นเอง (ตัวหลังชนะ) · หน้าต่าง Edit model มีช่อง <b>Variant</b> เมื่อตระกูลมี <code>variants</code></p>
+  <h3>PWRs: Series → Software → Model</h3>
+  <p>PWRs ตั้งกราฟที่ระดับ <b>software</b> (เช่น <code>RX-00AB1</code>, <code>RX-00AB1_1</code>): 1 software = 1 ตระกูล (profile เต็ม) ใช้กับทุกรุ่นของ software นั้น ·
+    ช่อง <b>Series (tree)</b> ในหน้าแก้ตระกูล (เช่น <code>AB</code>) ใช้จัดกลุ่มในรายการเท่านั้น (บันทึกทันที ไม่ต้องอนุมัติ) · ในไฟล์ JSON = <code>"group": "AB"</code> ของแต่ละตระกูล</p>
+  <p>รุ่น PWRs ไม่ได้แก้กราฟ: หน้าต่าง Edit model มีแค่ Model key, Name, Software (ย้ายรุ่น), <b>Compressor software</b> (= <code>overrides.ident.comp</code> ชื่อหน้าตัวเลขเวอร์ชัน comp) และ <b>Master .bin</b>
+    · ชื่อ Main อยู่ที่ตระกูล (<code>ident.main</code>)</p>
+  <p><b>Master .bin</b>: เห็น / ดาวน์โหลดได้เฉพาะ ADMIN และ Extra ADMIN · อัปโหลด / ลบ = ต้องผ่านอนุมัติเหมือนแก้รุ่น · ปุ่ม <b>Import masters</b> รับไฟล์
+    <code>{"format": "epd-pwrs-masters", "masters": [{"key": "HH0000000A", "data": "&lt;base64&gt;"}]}</code> (key ที่ยังไม่มีรุ่นบนเว็บจะถูกข้าม) รวมเป็นคำขอเดียว ·
+    ในรายงาน ADMIN เห็นคอลัมน์ Master ของตาราง Software อ่านจาก master ของรุ่น</p>
+  <p>Extra ADMIN มีปุ่ม <b>Delete all settings…</b> (พิมพ์ PWRS เพื่อยืนยัน) ลบตระกูล / รุ่น / master / คำขอทั้งหมดของแท็บนั้นก่อน Import ชุดใหม่ (ไฟล์รายงานไม่หาย) — ต้องไม่มีคำขอที่รออยู่</p>
+  <p class="muted small">ADC: รุ่นยังใช้ <code>overrides</code> ซ่อน / เปลี่ยนรายการได้เหมือนเดิม (ช่อง <code>variants</code> ของตระกูลยังใช้ได้ แต่ไฟล์ PWRs ชุดใหม่ไม่ใช้แล้ว)</p>
   <p><code>series</code> / <code>volt</code> / ช่องอื่น จะ<b>รวมทับ</b>ค่าของตระกูลทีละช่อง (ส่วนที่ไม่ได้เขียนใช้ของตระกูล) · ในหน้าต่าง Edit model: <code>sensor</code> / <code>volt</code> แก้ผ่านฟอร์ม, ที่เหลืออยู่ในช่อง <i>Other changes (JSON)</i> (ในรายการรุ่นจะมีป้าย <i>+ sensor / volt</i>)</p>
 
   <h2 id="check">11. เช็คก่อน Publish</h2>

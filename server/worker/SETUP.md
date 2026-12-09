@@ -85,6 +85,16 @@ Worker → Edit code → วาง `worker.js` ใหม่ → Deploy (ข้�
 - **Extra ADMIN ลืมรหัสเอง** (ไม่มีใครอยู่เหนือ): D1 `eeprom-programmer-db` → **Console** → `DELETE FROM users WHERE email = '<อีเมลใน ADMIN_EMAIL>';`
   แล้ว Register ใหม่ด้วยอีเมลเดิม (ได้ Extra ADMIN ทันที, ไฟล์ / เครื่องไม่หาย แต่ช่อง Paired by / Added by ของของเดิมจะไม่มีชื่อ)
 
+## PWRs โครงใหม่ Series → Software → Model + Master .bin (2026-12-09)
+1. วาง `worker.js` ใหม่ใน dashboard → **Deploy** (ตาราง `rp_masters`, `rp_stage`, คอลัมน์ `rp_families.grp` สร้างเองตอน request แรก ไม่ต้องรัน schema)
+2. push เว็บ (index.html, help.html, assets/app.js, famedit.js, approve.js, report.js, app.css)
+3. Extra ADMIN เปิดแท็บ **PWRs** → PWRs settings → **Delete all settings…** → พิมพ์ `PWRS` (ต้องไม่มีคำขอรออยู่)
+4. **Import JSON** ไฟล์ profile ชุดใหม่ (76 software, 571 รุ่น) → เลือกผู้อนุมัติ หรือติ๊ก override
+5. (ถ้าต้องการ) **Import masters** ไฟล์ master → คำขอเดียว รออนุมัติ
+- ไฟล์ทั้งสองเป็นข้อมูลบริษัท **ห้าม commit / ห้ามวางใน repo**
+- master ที่อัปโหลดแล้วรออนุมัติเก็บใน `rp_stage` ได้นาน 30 วัน (เกิน = ต้องอัปโหลดใหม่)
+- master 571 ไฟล์ ≈ 2 MB ใน D1 (ฟรี 500 MB)
+
 ## ขีดจำกัดของแผนฟรี (พอสำหรับเครื่องไม่กี่เครื่อง)
 - Worker: 100,000 request / วัน **รวมทั้งบัญชี** → เครื่อง 1 เครื่อง poll ทุก 10 s = 8,640 / วัน, หน้าเว็บเปิดค้าง 1 หน้า (sync ทุก 10 s) = 8,640 / วัน ต่อชั่วโมงที่เปิดบนจอ ≈ 360
 - D1: อ่าน 5,000,000 แถว / วัน (นับทุกแถวที่ query สแกน)

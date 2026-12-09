@@ -311,6 +311,13 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-famtbl tr.rp-fam:hover td { background: rgba(255,255,255,.03); }
 .rp-famtbl .rp-caret { display: inline-block; width: 1.1em; color: var(--muted); transition: transform .15s; }
 .rp-famtbl tr.open .rp-caret { transform: rotate(90deg); }
+/* PWRs tree (2026-12-09): series -> software -> models */
+.rp-famtbl tr.rp-grp { cursor: pointer; }
+.rp-famtbl tr.rp-grp td { background: var(--surface-2); }
+.rp-famtbl tr.rp-grp:hover td { background: rgba(255,255,255,.06); }
+.rp-famtbl tr.rp-soft td.name { padding-left: 30px; }
+.rp-famtbl tr.rp-soft + tr.rp-sub > td { padding-left: 30px; }
+.rp-mst { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rp-famtbl tr.rp-sub > td { padding: 0 0 10px 28px; background: rgba(0,0,0,.18); }
 .rp-famtbl .rp-mtbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .rp-famtbl .rp-mtbl td, .rp-famtbl .rp-mtbl th { padding: 6px 10px; border-bottom: 1px solid var(--line); }
