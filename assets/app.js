@@ -238,6 +238,8 @@ function showAuth(tab = "login") {
   document.querySelectorAll("[data-auth]").forEach((b) => b.classList.toggle("on", b.dataset.auth === tab));
   $("#f-login").hidden = tab !== "login";
   $("#f-register").hidden = tab !== "register";
+  $("#f-forgot").hidden = tab !== "forgot";
+  if (tab === "forgot" && $("#f-login").email.value) $("#f-forgot").email.value = $("#f-login").email.value;
 }
 document.querySelectorAll("[data-auth]").forEach((b) => b.addEventListener("click", () => { showAuth(b.dataset.auth); msg($("#auth-msg"), ""); }));
 
@@ -252,6 +254,22 @@ $("#f-login").addEventListener("submit", async (ev) => {
     f.password.value = ""; msg(m, "");
     showApp();
   } catch (e) { msg(m, errText(e), e.code === "pending" ? "warn" : "err"); }
+});
+
+/* forgotten password (2026-12-09): the new password waits until an ADMIN approves it in the Admin tab (no email on this site) */
+$("#f-forgot").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target, m = $("#auth-msg");
+  if (f.password.value !== f.password2.value) { msg(m, "The two new passwords are not the same.", "err"); return; }
+  msg(m, "Sending…");
+  try {
+    await api("/api/forgot", { method: "POST", json: { email: f.email.value, password: f.password.value } });
+    const email = f.email.value;
+    f.reset();
+    showAuth("login");
+    $("#f-login").email.value = email;
+    msg(m, "Request sent. Ask an ADMIN to approve it in the Admin tab, then sign in with the new password. Until then the old password still works.", "warn");
+  } catch (e) { msg(m, errText(e), "err"); }
 });
 
 $("#f-register").addEventListener("submit", async (ev) => {
@@ -357,10 +375,18 @@ async function loadUsage() {
     return `<div class="u${cls}" title="${what}: ${n(u[k])} / ${n(u.max[k])} today (${pc.toFixed(1)}%)"><b>${name}<em>${pc < 1 && u[k] ? "<1" : Math.round(pc)}%</em></b><div class="bar"><i style="width:${pc.toFixed(1)}%"></i></div></div>`;
   };
   const rs = new Date(u.reset * 1000), hh = (v) => String(v).padStart(2, "0");
-  el.innerHTML = bar("read", "D1 read", "D1 rows read") + bar("write", "D1 write", "D1 rows written") + bar("req", "Requests", "Worker requests") +
+  el.innerHTML = bar("read", "D1 read", "D1 rows read") + bar("write", "D1 write", "D1 rows written") + bar("req", "Requests", "Worker requests") + storeBar(u) +
     `<span class="rs" title="Free plan, whole Cloudflare account. Updated ${hh(new Date(u.at * 1000).getHours())}:${hh(new Date(u.at * 1000).getMinutes())} (Cloudflare counts a few minutes late)">resets ${hh(rs.getHours())}:${hh(rs.getMinutes())}</span>`;
   el.hidden = false;
   usageWarn(u);
+}
+/* storage (2026-12-09): size of the biggest D1 database (all .bin files live there) against the free 500 MB per database.
+   Not daily: it only grows when files are added. Tooltip = all D1 databases of the account against 5 GB */
+const mb = (v) => (v >= 1e9 ? (v / 1e9).toFixed(2) + " GB" : (v / 1e6).toFixed(v >= 1e8 ? 0 : 1) + " MB");
+function storeBar(u) {
+  if (u.store === undefined) return "";
+  const pc = Math.min(100, (u.store / u.max.store) * 100), cls = pc >= 90 ? " bad" : pc >= 70 ? " warn" : "";
+  return `<div class="u${cls}" title="D1 storage (not daily): biggest database ${mb(u.store)} / ${mb(u.max.store)} (${pc.toFixed(1)}%). All ${u.dbs} D1 database${u.dbs === 1 ? "" : "s"} of the account: ${mb(u.storeAll)} / ${mb(u.max.storeAll)}"><b>Storage<em>${mb(u.store)}</em></b><div class="bar"><i style="width:${pc.toFixed(1)}%"></i></div></div>`;
 }
 /* popup once per level (80 %, 95 %) per limit per Cloudflare day, per browser (localStorage epd_uwarn) */
 function usageWarn(u) {
@@ -935,6 +961,7 @@ async function loadUsers() {
     const mine = canManage() && !self && u.role !== "super" && (RANK[u.role] || 0) < (RANK[me.role] || 0);   // lower role = I may change it
     const btn = (attr, txt, cls = "") => `<button class="btn sm ${cls}" ${attr}="${u.id}" type="button">${txt}</button>`;
     let act = "";
+    if (mine && u.reset_at) act += btn("data-rsok", "Allow new password", "primary") + btn("data-rsno", "Refuse");
     if (mine) {
       if (u.status !== "approved") act += btn("data-approve", "Approve");
       if (u.status !== "rejected") act += btn("data-reject", u.status === "pending" ? "Reject" : "Block");
@@ -946,7 +973,7 @@ async function loadUsers() {
     return `<tr>
       <td>${esc(u.name || "-")}${self ? ' <span class="small">(you)</span>' : ""}</td>
       <td class="name">${esc(u.email)}</td>
-      <td><span class="pill ${USTATE[u.status] || "grey"}">${esc(u.status)}</span></td>
+      <td><span class="pill ${USTATE[u.status] || "grey"}">${esc(u.status)}</span>${u.reset_at ? ` <span class="pill amber" title="Asked ${esc(when(u.reset_at))}">new password asked</span>` : ""}</td>
       <td>${role}</td>
       <td class="small">${esc(when(u.created_at))}</td>
       <td class="act">${act}</td>
@@ -965,7 +992,7 @@ $("#user-rows").addEventListener("change", async (ev) => {
 $("#user-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
-  const id = Number(b.dataset.approve || b.dataset.reject || b.dataset.udel);
+  const id = Number(b.dataset.approve || b.dataset.reject || b.dataset.udel || b.dataset.rsok || b.dataset.rsno);
   const u = users.find((x) => x.id === id);
   if (!u) return;
   try {
@@ -977,6 +1004,17 @@ $("#user-rows").addEventListener("click", async (ev) => {
           catch (e) { return errText(e); }
         } });
       if (!ok) return;
+    }
+    if (b.dataset.rsok || b.dataset.rsno) {           // forgotten password: check with the person first (anyone can type an email)
+      const okk = !!b.dataset.rsok;
+      const yes = await ask(okk ? "Allow the new password?" : "Refuse the new password?",
+        `<p>${esc(u.name || "")} <span class="mono">${esc(u.email)}</span></p><p class="muted">Asked ${esc(when(u.reset_at))}. ` +
+        (okk ? "Anyone can type an email on the sign-in page: check with this person that they asked. After this the old password stops working.</p>"
+             : "The old password keeps working.</p>"),
+        { ok: okk ? "Allow" : "Refuse", danger: !okk });
+      if (!yes) return;
+      await api("/api/admin/users/" + id + "/reset", { method: "POST", json: { decision: okk ? "approve" : "reject" } });
+      toast(okk ? `${u.name || u.email}: new password works now` : `${u.name || u.email}: request refused`);
     }
     if (b.dataset.reject) await api("/api/admin/users/" + id, { method: "POST", json: { status: "rejected" } });
     if (b.dataset.udel) {

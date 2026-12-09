@@ -27,6 +27,9 @@
 //        (files.device_id NULL = computer file); jobs.file_name keeps the name after the file is deleted
 //   GET  /api/admin/users (super / admin only)
 //   POST /api/admin/users/:id {status?, role?}   DELETE /api/admin/users/:id   (super / admin, lower roles only)
+//   (2026-12-09) forgotten password: POST /api/forgot {email, password} (no login) = request, the new password waits hashed in pw_resets
+//        POST /api/admin/users/:id/reset {decision: approve|reject} (super / admin, lower roles only) - approve = new password works
+//        the Extra ADMIN has nobody above: delete its users row in the D1 console and register again with ADMIN_EMAIL
 //   (R1) report profiles: GET /api/rp/families, /api/rp/families/:id, /api/rp/models (everyone)
 //        super / admin: POST /api/rp/families {kind,name,profile} | PUT /api/rp/families/:id {name?, draft} | DELETE | POST .../publish
 //        GET .../versions | POST .../revert {version} | POST /api/rp/models | PUT/DELETE /api/rp/models/:id | GET /api/rp/export?kind= | POST /api/rp/import?kind=
@@ -195,6 +198,10 @@ async function ensureSchema(env) {
   // only when gen moved on (files.rp_gen = gen it was last checked at), and the web reloads the model lists only then
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS rp_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL DEFAULT 0)").run();
   await addColumn(env, "ALTER TABLE files ADD COLUMN rp_gen INTEGER");
+  // forgotten password requests (2026-12-09): one pending per user, pass = PBKDF2 hash of the new password
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS pw_resets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, pass TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, done_by INTEGER, done_at INTEGER)`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS pw_resets_user ON pw_resets (user_id, status)").run();
   schemaOk = true;
 }
 
@@ -325,6 +332,21 @@ async function login(req, env) {
   return json(req, { token: await makeToken(env, u.id), user: { id: u.id, email: u.email, name: u.name, role } });
 }
 
+/* forgotten password (2026-12-09): no email on this site, so an ADMIN approves it in the Admin tab.
+   Same answer whether the email exists or not (no account guessing); a new request replaces the waiting one */
+async function forgot(req, env) {
+  const b = await body(req);
+  const email = String(b.email || "").trim().toLowerCase(), pw = String(b.password || "");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail(req, 400, "bad_email");
+  if (pw.length < 8) return fail(req, 400, "short_password");
+  const u = await env.DB.prepare("SELECT id, status FROM users WHERE email = ?").bind(email).first();
+  if (u && u.status === "approved" && !isSuperEmail(env, email)) {
+    await env.DB.prepare("DELETE FROM pw_resets WHERE user_id = ? AND status = 'pending'").bind(u.id).run();
+    await env.DB.prepare("INSERT INTO pw_resets (user_id, pass, created_at) VALUES (?, ?, ?)").bind(u.id, await hashPass(pw), now()).run();
+  }
+  return json(req, { ok: true });
+}
+
 async function changePass(req, env, u) {
   const b = await body(req);
   const row = await env.DB.prepare("SELECT pass FROM users WHERE id = ?").bind(u.id).first();
@@ -336,7 +358,8 @@ async function changePass(req, env, u) {
 
 // ---------- routes: admin ----------
 async function adminUsers(req, env, u) {
-  const r = await env.DB.prepare("SELECT id, email, name, role, status, created_at FROM users " +
+  const r = await env.DB.prepare("SELECT id, email, name, role, status, created_at, " +
+    "(SELECT r.created_at FROM pw_resets r WHERE r.user_id = users.id AND r.status = 'pending') AS reset_at FROM users " +
     (u.role === "service" ? "WHERE role = 'service' " : "") + "ORDER BY status = 'pending' DESC, created_at").all();
   return json(req, { users: r.results, assignable: assignable(u) });
 }
@@ -358,9 +381,22 @@ async function adminSet(req, env, u, id) {
   if (b.status) await env.DB.prepare("UPDATE users SET status = ? WHERE id = ?").bind(b.status, id).run();
   return json(req, { ok: true });
 }
+async function adminReset(req, env, u, id) {          // approve / reject a forgotten-password request
+  const { err } = await targetFor(req, env, u, id);
+  if (err) return err;
+  const b = await body(req);
+  if (!["approve", "reject"].includes(b.decision)) return fail(req, 400, "bad_request");
+  const r = await env.DB.prepare("SELECT id, pass FROM pw_resets WHERE user_id = ? AND status = 'pending'").bind(id).first();
+  if (!r) return fail(req, 409, "not_pending");
+  if (b.decision === "approve") await env.DB.prepare("UPDATE users SET pass = ? WHERE id = ?").bind(r.pass, id).run();
+  await env.DB.prepare("UPDATE pw_resets SET status = ?, pass = '', done_by = ?, done_at = ? WHERE id = ?")
+    .bind(b.decision === "approve" ? "approved" : "rejected", u.id, now(), r.id).run();
+  return json(req, { ok: true });
+}
 async function adminDelete(req, env, u, id) {
   const { err } = await targetFor(req, env, u, id);
   if (err) return err;
+  await env.DB.prepare("DELETE FROM pw_resets WHERE user_id = ?").bind(id).run();
   await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id).run();
   return json(req, { ok: true });
 }
@@ -990,9 +1026,32 @@ async function syncState(req, env) {                // token signature only (no 
 /* usage bar on the web (2026-12-08): today's (UTC day, resets 07:00 Thai time) account-wide free-plan use from the
    Cloudflare GraphQL Analytics API - no D1 rows. Needs secrets CF_API_TOKEN (Account Analytics: Read) + CF_ACCOUNT_ID.
    Kept 5 min per Worker instance (Cloudflare itself lags a few minutes) */
-const USAGE_MAX = { read: 5000000, write: 100000, req: 100000 };   // free plan per day
+const USAGE_MAX = { read: 5000000, write: 100000, req: 100000,    // free plan per day
+  store: 500 * 1000 * 1000, storeAll: 5 * 1000 * 1000 * 1000 };    // D1 free plan: 500 MB per database, 5 GB per account (not daily)
 const USAGE_TTL = 300;
 let usageCache = null;
+/* D1 storage (2026-12-09): newest size of each database of the account in the last 2 days. Own query: if it fails,
+   the 3 daily bars still show and the Storage bar is left out (no store field) */
+async function d1Storage(env) {
+  try {
+    const p = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    const r = await fetch("https://api.cloudflare.com/client/v4/graphql", { method: "POST",
+      headers: { Authorization: "Bearer " + env.CF_API_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ variables: { a: env.CF_ACCOUNT_ID, p }, query: `query ($a: string!, $p: Date!) { viewer { accounts(filter: { accountTag: $a }) {
+        d1StorageAdaptiveGroups(limit: 1000, filter: { date_geq: $p }, orderBy: [date_DESC]) { max { databaseSizeBytes } dimensions { date databaseId } } } } }` }) });
+    const g = await r.json();
+    const rows = g && g.data && g.data.viewer && g.data.viewer.accounts && g.data.viewer.accounts[0] && g.data.viewer.accounts[0].d1StorageAdaptiveGroups;
+    if (!rows) return {};
+    const size = {};                                     // databaseId -> newest size
+    for (const x of rows) {
+      const id = (x.dimensions || {}).databaseId, d = (x.dimensions || {}).date, v = Number((x.max || {}).databaseSizeBytes || 0);
+      if (id && (!size[id] || d > size[id].d || (d === size[id].d && v > size[id].v))) size[id] = { d, v };
+    }
+    const sizes = Object.values(size).map((x) => x.v);
+    if (!sizes.length) return {};
+    return { store: Math.max(...sizes), storeAll: sizes.reduce((n, v) => n + v, 0), dbs: sizes.length };
+  } catch { return {}; }
+}
 async function usageState(req, env) {
   const m = (req.headers.get("Authorization") || "").match(/^Bearer (\d+)\.(\d+)\.([\w-]+)$/);
   if (!m || Number(m[2]) < now() || !same(await hmac(env, `${m[1]}.${m[2]}`), m[3])) return fail(req, 401, "login");
@@ -1012,7 +1071,7 @@ async function usageState(req, env) {
       const acc = g && g.data && g.data.viewer && g.data.viewer.accounts && g.data.viewer.accounts[0];
       if (!acc) throw new Error((g && g.errors && g.errors[0] && g.errors[0].message) || "HTTP " + r.status);
       const add = (rows, k) => (rows || []).reduce((n, x) => n + Number((x.sum || {})[k] || 0), 0);
-      usageCache = { ok: true, at: t, reset, max: USAGE_MAX,
+      usageCache = { ok: true, at: t, reset, max: USAGE_MAX, ...(await d1Storage(env)),
         read: add(acc.d1AnalyticsAdaptiveGroups, "rowsRead"), write: add(acc.d1AnalyticsAdaptiveGroups, "rowsWritten"),
         req: add(acc.workersInvocationsAdaptive, "requests") };
     } catch (e) { usageCache = { ok: false, at: t, reason: "api", error: String(e && e.message || e).slice(0, 200) }; }
@@ -1047,6 +1106,7 @@ async function route0(req, env) {
       if (p === "/api/sync" && M === "GET") return syncState(req, env);
       if (p === "/api/register" && M === "POST") return register(req, env);
       if (p === "/api/login" && M === "POST") return login(req, env);
+      if (p === "/api/forgot" && M === "POST") return forgot(req, env);
       const u = await webUser(req, env);
       if (!u) return fail(req, 401, "login");
       if (p === "/api/me" && M === "GET") return json(req, { user: u });
@@ -1087,6 +1147,7 @@ async function route0(req, env) {
           if (M === "POST") return adminSet(req, env, u, Number(m[1]));
           if (M === "DELETE") return adminDelete(req, env, u, Number(m[1]));
         }
+        if ((m = p.match(/^\/api\/admin\/users\/(\d+)\/reset$/)) && M === "POST") return adminReset(req, env, u, Number(m[1]));
       }
       return fail(req, 404, "no_route");
     }

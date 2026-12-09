@@ -32,6 +32,15 @@
       <label>Email<input name="email" type="email" autocomplete="username" required></label>
       <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
       <button class="btn primary" type="submit">Sign in</button>
+      <button class="linkbtn" type="button" data-auth="forgot">Forgot password?</button>
+    </form>
+    <form id="f-forgot" class="form" hidden>
+      <p class="hint">No email is sent: an ADMIN checks the request in the Admin tab. After they approve it, sign in with the new password.</p>
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>New password <span class="hint">at least 8 characters</span><input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label>New password again<input name="password2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn primary" type="submit">Ask for a reset</button>
+      <button class="linkbtn" type="button" data-auth="login">Back to sign in</button>
     </form>
     <form id="f-register" class="form" hidden>
       <label>Name<input name="name" autocomplete="name" maxlength="60" required></label>
