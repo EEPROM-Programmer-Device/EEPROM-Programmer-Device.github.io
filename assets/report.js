@@ -45,6 +45,8 @@ function rpB64(u8) {                                     // bytes -> base64 (mas
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
   return btoa(s);
 }
+const rpMasterTag = (m) => (m.master_sum ? m.master_sum + "h" + (m.master_sum_ok ? "" : " ✗") + " / " : "")
+  + (m.master_size % 128 ? m.master_size + " B" : m.master_size / 128 + " kbit");   // 3510h / 32 kbit
 const rpComp = (m) => ((m && m.overrides && m.overrides.ident) || {}).comp || "";   // PWRs compressor software name: per model (2026-12-09)
 function rpPwrsDetect(b) {
   const seen = new Set();
@@ -243,8 +245,6 @@ function rpRender(P, b, info) {
   pg1.push(`<div class="rp-hdr"><div class="rp-prog">EEPROM Programmer Device · ${esc(APP_VER)}</div><div class="rp-date">${rpDate(info.file.created_at)}</div></div>
     <div class="rp-cardrow"><div class="rp-card"><span>Card Type</span><b>${esc(info.model ? info.model.name.replace(/\s+/g, "_") : "Unknown")}</b></div></div>`);
   pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>SKU</th><td id="rp-sku-cell">${esc(info.sku)}</td></tr></tbody></table>`);
-  if (P.ident && info.model) pg1.push(`<table class="rp-tbl rp-sku"><tbody><tr><th>Part No</th><td class="mono">${esc(info.model.key)}</td></tr>
-    <tr><th>Model</th><td>${esc(info.model.name)}</td></tr></tbody></table>`);
   if (P.ident && P.ident.ver != null && P.ident.ver !== "") pg1.push(rpPwSoft(P, b, info));
   if (sw.length) pg1.push(`<table class="rp-tbl rp-sw"><thead><tr><th>Software</th><th>Stock number</th><th>Parameter version</th><th>Core version</th></tr></thead>
     <tbody>${sw.map((r) => `<tr><th>${r[0]}</th><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("")}</tbody></table>`);
@@ -620,7 +620,8 @@ async function rpAdminList() {
     const mods = modsOf(f.id), open = RP.open.has(f.id);
     const mrow = pw
       ? (m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td><td class="mono">${esc(rpComp(m) || "-")}</td>
-        <td class="small">${m.master_size ? `<button class="btn sm" data-rpmdl="${m.id}" type="button" title="Updated ${esc(when(m.master_at))}">⬇ ${m.master_size} B</button>` : "-"}</td>
+        <td class="small">${m.master_size ? `<button class="btn sm${m.master_sum && !m.master_sum_ok ? " rp-msum-ng" : ""}" data-rpmdl="${m.id}" type="button"
+          title="${m.master_size} B, updated ${esc(when(m.master_at))}${m.master_sum && !m.master_sum_ok ? " - checksum does not match the data" : ""}">⬇ ${rpMasterTag(m)}</button>` : "-"}</td>
         <td class="small">${esc(m.user_name || "-")}</td>`
       : (m) => `<tr><td class="mono">${esc(m.key)}</td><td>${esc(m.name)}</td>
         <td class="small">${hidN(m) ? hidN(m) + " item" + (hidN(m) > 1 ? "s" : "") : "-"}${(m.overrides || {}).series || (m.overrides || {}).volt ? ' <span class="pill violet" title="' + esc(JSON.stringify({ series: m.overrides.series, volt: m.overrides.volt })) + '">+ sensor / volt</span>' : ""}</td>
@@ -743,7 +744,7 @@ async function rpPwModelDialog(m, fams) {
     <label class="form">Compressor software <span class="hint">name before the version digit read from the chip, e.g. KQ → KQ1 (empty = the digit only)</span>
       <input name="comp" maxlength="20" value="${esc(rpComp(m))}" autocomplete="off"></label>
     <div class="form"><span>Master .bin <span class="hint">this model's master (for Write later). Only ADMIN / Extra ADMIN see it</span></span>
-      <div class="rp-mst">${m.master_size ? `<span>Now: ${m.master_size} B, ${esc(when(m.master_at))}</span> <button type="button" class="btn sm" id="rp-mst-dl">Download</button>` : "<span>Now: none</span>"}
+      <div class="rp-mst">${m.master_size ? `<span>Now: ${esc(rpMasterTag(m))}, ${esc(when(m.master_at))}</span> <button type="button" class="btn sm" id="rp-mst-dl">Download</button>` : "<span>Now: none</span>"}
         <label class="btn sm"><input type="file" name="mfile" accept=".bin,application/octet-stream" hidden>Choose new .bin</label>
         <span id="rp-mst-new" class="small"></span>
         ${m.master_size ? '<label class="small"><input type="checkbox" name="mdel"> remove the master</label>' : ""}</div></div>

@@ -284,6 +284,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-sku td { min-width: 170px; text-align: left; white-space: nowrap; }   /* long SKU: the cell grows, no wrap */
 .rp-sw th, .rp-sw td { width: 92px; }
 .rp-pwsw td { min-width: 110px; }
+.rp-pwsw tbody th { background: #c0e6f5; text-align: left; }   /* PWRs: same as the other tables (user 2026-12-09) */
 .rp-tbl td.rp-old { background: #ffd8a8; }   /* read differs from master */
 .rp-hist td:nth-child(3) { width: 210px; }
 .rp-hist th, .rp-hist td { min-width: 54px; }
@@ -317,6 +318,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-famtbl tr.rp-grp:hover td { background: rgba(255,255,255,.06); }
 .rp-famtbl tr.rp-soft td.name { padding-left: 30px; }
 .rp-famtbl tr.rp-soft + tr.rp-sub > td { padding-left: 30px; }
+.rp-famtbl .rp-msum-ng { color: var(--red, #ff5c6c); }
 .rp-mst { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rp-famtbl tr.rp-sub > td { padding: 0 0 10px 28px; background: rgba(0,0,0,.18); }
 .rp-famtbl .rp-mtbl { width: 100%; border-collapse: collapse; font-size: 13px; }

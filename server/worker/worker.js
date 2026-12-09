@@ -211,6 +211,10 @@ async function ensureSchema(env) {
   await addColumn(env, "ALTER TABLE rp_families ADD COLUMN grp TEXT NOT NULL DEFAULT ''");
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_masters (model_id INTEGER PRIMARY KEY, data BLOB NOT NULL, size INTEGER NOT NULL,
     user_id INTEGER, updated_at INTEGER NOT NULL)`).run();
+  // master checksum (2026-12-09): stored value at the software's ident.sum + ok, NULL = work it out at the next model list
+  await addColumn(env, "ALTER TABLE rp_masters ADD COLUMN sum TEXT");
+  await addColumn(env, "ALTER TABLE rp_masters ADD COLUMN sum_ok INTEGER");
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS rp_masters_sum ON rp_masters(sum)").run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rp_stage (stage TEXT NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL, data BLOB NOT NULL, size INTEGER NOT NULL,
     user_id INTEGER, created_at INTEGER NOT NULL, PRIMARY KEY (stage, key))`).run();
   await env.DB.prepare("DELETE FROM rp_stage WHERE created_at < ?").bind(now() - RP_STAGE_S).run();   // never sent / waited too long
@@ -489,6 +493,7 @@ async function rpFamilySave(req, env, u, id) {          // save draft (and / or 
     const d = b.draft === null ? null : rpJson(b.draft);
     if (b.draft !== null && !d) return fail(req, 400, "bad_profile");
     await env.DB.prepare("UPDATE rp_families SET draft = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(d, u.id, t, id).run();
+    await env.DB.prepare("UPDATE rp_masters SET sum = NULL WHERE model_id IN (SELECT id FROM rp_models WHERE family_id = ?)").bind(id).run();
   } else if (b.name !== undefined || b.group !== undefined) await env.DB.prepare("UPDATE rp_families SET updated_by = ?, updated_at = ? WHERE id = ?").bind(u.id, t, id).run();
   return json(req, { ok: true, updated_at: t });
 }
@@ -508,6 +513,7 @@ async function rpApplyFamily(env, q, by) {
   await env.DB.batch([
     env.DB.prepare("UPDATE rp_families SET profile = ?, draft = NULL, version = ?, minor = 0, ver_by = ?, ver_at = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(q.data, v, q.user_id, t, by, t, q.family_id),
     env.DB.prepare("INSERT INTO rp_family_versions (family_id, version, profile, user_id, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?)").bind(q.family_id, v, q.data, q.user_id, t, q.id),
+    env.DB.prepare("UPDATE rp_masters SET sum = NULL WHERE model_id IN (SELECT id FROM rp_models WHERE family_id = ?)").bind(q.family_id),   // checksum address may have moved
   ]);
   return "";
 }
@@ -537,10 +543,35 @@ async function rpFamilyDelete(req, env, id) {
   return json(req, { ok: true });
 }
 async function rpModels(req, env, u) {                   // master .bin: only super / admin see that it exists (user 2026-12-09)
+  if (canManage(u)) await rpMasterSums(env);
   const r = await env.DB.prepare(`SELECT m.id, m.kind, m.key, m.name, m.family_id, f.name AS family_name, m.overrides, m.updated_at, u.name AS user_name
-       ${canManage(u) ? ", (SELECT x.size FROM rp_masters x WHERE x.model_id = m.id) AS master_size, (SELECT x.updated_at FROM rp_masters x WHERE x.model_id = m.id) AS master_at" : ""}
-     FROM rp_models m LEFT JOIN rp_families f ON f.id = m.family_id LEFT JOIN users u ON u.id = m.user_id ORDER BY m.kind, m.key`).all();
+       ${canManage(u) ? ", x.size AS master_size, x.updated_at AS master_at, x.sum AS master_sum, x.sum_ok AS master_sum_ok" : ""}
+     FROM rp_models m LEFT JOIN rp_families f ON f.id = m.family_id LEFT JOIN users u ON u.id = m.user_id
+     ${canManage(u) ? "LEFT JOIN rp_masters x ON x.model_id = m.id" : ""} ORDER BY m.kind, m.key`).all();
   return json(req, { models: r.results.map((m) => ({ ...m, overrides: JSON.parse(m.overrides || "{}") })) });
+}
+/* checksum of masters not worked out yet: (0xFFFF - sum of bytes before SUM) & 0xFFFF vs the 2 bytes at SUM (address = ident.sum of the
+   software, published profile or else draft). sum "" = the software has no checksum address */
+async function rpMasterSums(env) {
+  const r = (await env.DB.prepare(`SELECT x.model_id, x.data, f.profile, f.draft FROM rp_masters x JOIN rp_models m ON m.id = x.model_id
+      JOIN rp_families f ON f.id = m.family_id WHERE x.sum IS NULL LIMIT 600`).all()).results;
+  if (!r.length) return;
+  const st = [];
+  for (const x of r) {
+    let id = {};
+    try { const pr = JSON.parse(x.profile || "{}"); id = (Object.keys(pr).length ? pr : JSON.parse(x.draft || "{}")).ident || {}; } catch {}
+    const v = id.sum, sa = typeof v === "number" ? v : /^0x[0-9a-f]+$/i.test(String(v || "")) ? parseInt(String(v).slice(2), 16) : 0;
+    const d = new Uint8Array(x.data);
+    let sum = "", ok = 0;
+    if (sa > 0 && sa + 1 < d.length) {
+      let t = 0;
+      for (let i = 0; i < sa; i++) t += d[i];
+      const stored = (d[sa] << 8) | d[sa + 1];
+      sum = stored.toString(16).toUpperCase().padStart(4, "0"); ok = stored === ((0xFFFF - t) & 0xFFFF) ? 1 : 0;
+    }
+    st.push(env.DB.prepare("UPDATE rp_masters SET sum = ?, sum_ok = ? WHERE model_id = ?").bind(sum, ok, x.model_id));
+  }
+  for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
 }
 /* R3: add / edit / delete a model = a request with one op (applied when every approver says yes, or Extra ADMIN override) */
 /* master of a model op: undefined = keep, "delete", {stage} = a file staged with POST /api/rp/stage under this key -> {stage, size} or an error code */
@@ -609,7 +640,8 @@ async function rpApplyModels(env, q) {
       const old = byId.get(o.id);
       if (!old) return "not_found";
       st.push(env.DB.prepare("UPDATE rp_models SET key = ?, name = ?, family_id = ?, overrides = ?, user_id = ?, updated_at = ? WHERE id = ?")
-        .bind(o.key, o.name, o.family_id, o.overrides, by, t, o.id));
+        .bind(o.key, o.name, o.family_id, o.overrides, by, t, o.id),
+        env.DB.prepare("UPDATE rp_masters SET sum = NULL, sum_ok = NULL WHERE model_id = ?").bind(o.id));   // software may move: checksum again
       bump.push(o.family_id, old.family_id);
       byKey.delete(old.key); old.key = o.key; old.family_id = o.family_id; byKey.set(o.key, old);
       const ms = rpMasterStmt(env, o, by, t);
@@ -637,7 +669,7 @@ function rpMasterStmt(env, o, by, t) {
   if (o.master === "delete") return env.DB.prepare("DELETE FROM rp_masters WHERE model_id = (SELECT id FROM rp_models WHERE kind = ? AND key = ?)").bind(o.kind, o.key);
   return env.DB.prepare(`INSERT INTO rp_masters (model_id, data, size, user_id, updated_at)
      SELECT (SELECT id FROM rp_models WHERE kind = ? AND key = ?), data, size, ?, ? FROM rp_stage WHERE stage = ? AND key = ?
-     ON CONFLICT(model_id) DO UPDATE SET data = excluded.data, size = excluded.size, user_id = excluded.user_id, updated_at = excluded.updated_at`)
+     ON CONFLICT(model_id) DO UPDATE SET data = excluded.data, size = excluded.size, user_id = excluded.user_id, updated_at = excluded.updated_at, sum = NULL, sum_ok = NULL`)
     .bind(o.kind, o.key, by, t, o.master.stage, o.key);
 }
 function rpStageDropStmts(env, q) {                      // request done (applied / rejected / cancelled): its staged files go
