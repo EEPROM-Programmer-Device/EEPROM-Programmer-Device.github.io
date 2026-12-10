@@ -275,27 +275,29 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-prog { font-size: 9px; color: #000; }
 .rp-date { font-size: 9px; text-align: right; }
 .rp-card { display: inline-flex; border: 1.5px solid #000; font: 700 14px Tahoma, Verdana, sans-serif; }
-.rp-card span { background: #782170; color: #fff; padding: 3px 16px; }
+/* (2026-12-10) report colours = variables: defaults here, the 🎨 Colors panel overrides them on :root (this browser only) */
+:root { --rpc-card: #782170; --rpc-card-fg: #ffffff; --rpc-head: #782170; --rpc-head-fg: #ffffff; --rpc-key: #782170; --rpc-key-fg: #ffffff;
+  --rpc-row: #ecd6f0; --rpc-row-fg: #000000; --rpc-ok: #ffffff; --rpc-ng: #ffc7ce; --rpc-old: #fff2cc; }
+.rp-card span { background: var(--rpc-card); color: var(--rpc-card-fg); padding: 3px 16px; }
 .rp-card b { padding: 3px 10px; min-width: 80px; text-align: center; }
 .rp-tbl { border-collapse: collapse; margin: 0 0 14px; font-size: 9px; }
 .rp-ident { font-size: 12px; min-width: 420px; }
 .rp-ident th { text-align: left; padding-right: 18px; }
 .rp-tbl th, .rp-tbl td { border: 1px solid #000; padding: 2px 6px; text-align: center; font-weight: 400; height: 13px; }
 /* (2026-12-10 user) table colours: header cells = Card Type purple + white text, row names = light purple */
-.rp-tbl { --rp-pur: #782170; --rp-pur-l: #ecd6f0; }
-.rp-tbl thead th { background: var(--rp-pur); color: #fff; }
-.rp-tbl tbody th { background: var(--rp-pur-l); }
-.rp-sku th { background: var(--rp-pur) !important; color: #fff; width: 110px; }
+.rp-tbl thead th { background: var(--rpc-head); color: var(--rpc-head-fg); }
+.rp-tbl tbody th { background: var(--rpc-row); color: var(--rpc-row-fg); }
+.rp-sku th { background: var(--rpc-key) !important; color: var(--rpc-key-fg) !important; width: 110px; }
 .rp-sku td { min-width: 170px; text-align: left; white-space: nowrap; }   /* long SKU: the cell grows, no wrap */
 .rp-sw th, .rp-sw td { width: 92px; }
 .rp-pwsw td { min-width: 110px; }
 .rp-pwsw tbody th { text-align: left; }
-.rp-tbl td.rp-old { background: #fff2cc; }   /* read differs from master (2026-12-10: light yellow) */
+.rp-tbl td.rp-old { background: var(--rpc-old); }   /* read differs from master (2026-12-10: light yellow) */
 .rp-hist td:nth-child(3) { width: 210px; }
 .rp-hist th, .rp-hist td { min-width: 54px; }
-.rp-tbl tr.rp-ok td { background: #fff; }      /* code 00 = no failure: whole row (ADC History + PWRs failure history), row name stays purple */
-.rp-tbl tr.rp-ng td { background: #ffc7ce; }   /* failure code = light red, whole row */
-.rp-cnt th { background: var(--rp-pur) !important; color: #fff; text-align: left; width: 150px; }
+.rp-tbl tr.rp-ok td { background: var(--rpc-ok); }      /* code 00 = no failure: whole row (ADC History + PWRs failure history), row name stays purple */
+.rp-tbl tr.rp-ng td { background: var(--rpc-ng); }   /* failure code = light red, whole row */
+.rp-cnt th { background: var(--rpc-key) !important; color: var(--rpc-key-fg) !important; text-align: left; width: 150px; }
 .rp-cnt td { text-align: right; width: 150px; }
 .rp-grid tbody th { text-align: left; min-width: 150px; }
 .rp-grid td { min-width: 54px; }
@@ -449,3 +451,15 @@ tbody tr[hidden] { display: none !important; }
 .pdfq-x { background: none; border: 0; color: var(--muted, #9aa7b8); cursor: pointer; font-size: 13px; padding: 0 4px; }
 .pdfq-x:hover { color: var(--red, #ff5c6c); }
 .btn.rp-pdfq { border-color: var(--cyan, #38d6ff); color: var(--cyan, #38d6ff); }
+
+/* (2026-12-10) 🎨 Colors panel on the report page */
+.rpc-panel { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); top: calc(var(--top-h, 60px) + 70px); z-index: 18; width: 300px; max-width: calc(100vw - 32px);
+  max-height: calc(100vh - var(--top-h, 60px) - 90px); overflow-y: auto; background: #111a27; border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.45); font-size: 13px; }
+.rpc-panel h4 { margin: 0 0 8px; font-size: 14px; color: var(--head); }
+.rpc-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.rpc-row span { flex: 1; min-width: 0; }
+.rpc-row input[type=color] { width: 34px; height: 24px; padding: 0; border: 1px solid var(--line-2); border-radius: 4px; background: none; cursor: pointer; }
+.rpc-row input.rpc-hex { width: 9ch; font: 12px var(--f-mono, monospace); padding: 3px 6px; }
+.rpc-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.rpc-note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }

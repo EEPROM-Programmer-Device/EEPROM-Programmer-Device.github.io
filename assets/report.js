@@ -524,17 +524,23 @@ $("#rp-paper").addEventListener("wheel", (ev) => {
   rpZoom(RP.zoom * Math.exp(-ev.deltaY * 0.0025), ev.clientX - r.left, ev.clientY - r.top);
 }, { passive: false });
 
-/* PDF: each .rp-page -> image (scale 4 + PNG: text and thin lines stay sharp when the PDF is zoomed) -> one A4 landscape page */
+/* PDF: each .rp-page -> image (scale 3 + PNG: text and thin lines stay sharp when the PDF is zoomed) -> one A4 landscape page */
 async function rpPdfSave(pages, name) {
   for (const s of RP_LIBS) await rpScript(s);
   const pdf = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
   const PW = 297, PH = 210, M = 7;
+  const breathe = () => new Promise((ok) => setTimeout(ok, 30));   // (2026-12-10) give clicks / tab changes a turn between the heavy steps
   for (let i = 0; i < pages.length; i++) {
-    const cv = await window.html2canvas(pages[i], { scale: 4, backgroundColor: "#ffffff", useCORS: true, logging: false });
+    await breathe();
+    // scale 3 (was 4: ~45 % less work, still sharp enough when zoomed) + PNG
+    const cv = await window.html2canvas(pages[i], { scale: 3, backgroundColor: "#ffffff", useCORS: true, logging: false });
+    await breathe();
     const r = Math.min((PW - 2 * M) / cv.width, (PH - 2 * M) / cv.height);
     if (i) pdf.addPage();
     pdf.addImage(cv, "PNG", (PW - cv.width * r) / 2, M, cv.width * r, cv.height * r, undefined, "FAST");
+    cv.width = cv.height = 0;                            // free the big canvas now
   }
+  await breathe();
   pdf.save(name);
 }
 /* <SKU>_<YYYYMMDD>_<HHMMSS>.pdf (time the file was read) */
@@ -553,6 +559,56 @@ $("#rp-print").addEventListener("click", async () => {
   catch (e) { toast(e.message || String(e), true); }
   finally { btn.disabled = false; btn.textContent = "Download PDF"; $("#rp-zoombox").style.zoom = keep; }
 });
+/* (2026-12-10) 🎨 Colors: try table colours on the report (CSS variables on :root, also used by the PDF).
+   Kept in this browser only (localStorage epd_rpc); "Copy colors" = the values to send, to make them the default in app.css */
+const RPC = [["card", "Card Type label"], ["card-fg", "Card Type text"], ["head", "Table header"], ["head-fg", "Table header text"],
+  ["key", "SKU / counter names"], ["key-fg", "SKU / counter text"], ["row", "Row names"], ["row-fg", "Row name text"],
+  ["ok", "Row: code 00"], ["ng", "Row: failure code"], ["old", "Read differs from master"]];
+const rpcDefault = (k) => getComputedStyle(document.documentElement).getPropertyValue("--rpc-" + k).trim();   // from app.css (inline value removed first)
+let RPC_SAVED = {};
+try { RPC_SAVED = JSON.parse(localStorage.getItem("epd_rpc") || "{}") || {}; } catch { RPC_SAVED = {}; }
+function rpcApply() {
+  for (const [k] of RPC) {
+    if (RPC_SAVED[k]) document.documentElement.style.setProperty("--rpc-" + k, RPC_SAVED[k]);
+    else document.documentElement.style.removeProperty("--rpc-" + k);
+  }
+  try { localStorage.setItem("epd_rpc", JSON.stringify(RPC_SAVED)); } catch { /* still works for this visit */ }
+}
+rpcApply();
+const rpcNow = (k) => (RPC_SAVED[k] || rpcDefault(k) || "#000000").toLowerCase();
+function rpcPanel() {
+  let p = $("#rpc-panel");
+  if (p) { p.remove(); return; }                         // the button toggles the panel
+  p = document.createElement("div");
+  p.id = "rpc-panel"; p.className = "rpc-panel";
+  const draw = () => {
+    p.innerHTML = `<h4>Table colors</h4>${RPC.map(([k, t]) => `<label class="rpc-row"><span>${t}</span>
+        <input type="color" data-k="${k}" value="${rpcNow(k)}"><input class="rpc-hex" data-hk="${k}" value="${rpcNow(k).toUpperCase()}" maxlength="7" spellcheck="false"></label>`).join("")}
+      <div class="rpc-btns"><button type="button" class="btn sm" data-rpc="copy">Copy colors</button><button type="button" class="btn sm" data-rpc="reset">Reset</button>
+        <button type="button" class="btn sm" data-rpc="close">Close</button></div>
+      <p class="rpc-note">Only in this browser. The PDF uses these colors too. Send the copied values to make them everyone's default.</p>`;
+  };
+  draw();
+  const set = (k, v) => { RPC_SAVED[k] = v.toLowerCase(); rpcApply(); };
+  p.addEventListener("input", (ev) => {
+    const t = ev.target;
+    if (t.dataset.k) { set(t.dataset.k, t.value); p.querySelector(`[data-hk="${t.dataset.k}"]`).value = t.value.toUpperCase(); }
+    if (t.dataset.hk && /^#[0-9a-f]{6}$/i.test(t.value)) { set(t.dataset.hk, t.value); p.querySelector(`[data-k="${t.dataset.hk}"]`).value = t.value.toLowerCase(); }
+  });
+  p.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-rpc]");
+    if (!b) return;
+    if (b.dataset.rpc === "close") return p.remove();
+    if (b.dataset.rpc === "reset") { RPC_SAVED = {}; rpcApply(); return draw(); }
+    const text = RPC.map(([k, t]) => `${t}: ${rpcNow(k).toUpperCase()}`).join("\n");
+    try { await navigator.clipboard.writeText(text); toast("Colors copied"); }
+    catch { ask("Table colors", `<pre class="mono" style="user-select:all;white-space:pre-wrap">${esc(text)}</pre>`, { cancel: false }).catch(() => {}); }
+  });
+  document.body.appendChild(p);
+}
+$("#rp-colors").addEventListener("click", rpcPanel);
+window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#report-")) $("#rpc-panel")?.remove(); });
+
 /* (2026-12-10) PDF straight from the file list: draw the report off screen (same renderer, SKU = file name), then the same PDF maker */
 async function rpQuickPdf(f) {
   const off = document.createElement("div");
