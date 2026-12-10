@@ -59,7 +59,7 @@ Worker → Edit code → วาง `worker.js` ใหม่ → Deploy (ข้�
 ถ้า `schema.sql` มีตารางใหม่ ให้รันใน Console อีกรอบ (ใช้ `IF NOT EXISTS` รันซ้ำได้)
 
 ## แถบบอกการใช้งานรายวัน (หัวเว็บ ใต้ชื่อผู้ใช้)
-เว็บแสดงว่าวันนี้ใช้โควตาฟรีไปกี่ % (D1 read, D1 write, Worker requests) อ่านจาก Cloudflare Analytics ไม่กิน D1 / ไม่เสียเงิน
+เว็บแสดงว่าวันนี้ใช้โควตาฟรีไปกี่ % (Database read, Database write, Worker requests) อ่านจาก Cloudflare Analytics ไม่กิน D1 / ไม่เสียเงิน
 ไม่ตั้งค่า = ไม่มีแถบ (เว็บใช้ได้ปกติ)
 
 1. สร้าง token: รูปคนมุมขวาบน → **My Profile → API Tokens → Create Token → Custom token (Get started)**

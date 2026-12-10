@@ -391,7 +391,7 @@ async function loadUsage() {
     return `<div class="u${cls}" title="${what}: ${n(u[k])} / ${n(u.max[k])} today (${pc.toFixed(1)}%)"><b>${name}<em>${pc < 1 && u[k] ? "<1" : Math.round(pc)}%</em></b><div class="bar"><i style="width:${pc.toFixed(1)}%"></i></div></div>`;
   };
   const rs = new Date(u.reset * 1000), hh = (v) => String(v).padStart(2, "0");
-  el.innerHTML = bar("read", "D1 read", "D1 rows read") + bar("write", "D1 write", "D1 rows written") + bar("req", "Requests", "Worker requests") + storeBar(u) +
+  el.innerHTML = bar("read", "Database read", "Database rows read") + bar("write", "Database write", "Database rows written") + bar("req", "Requests", "Worker requests") + storeBar(u) +
     `<span class="rs" title="Free plan, whole Cloudflare account. Updated ${hh(new Date(u.at * 1000).getHours())}:${hh(new Date(u.at * 1000).getMinutes())} (Cloudflare counts a few minutes late)">resets ${hh(rs.getHours())}:${hh(rs.getMinutes())}</span>`;
   el.hidden = false;
   usageWarn(u);
@@ -402,11 +402,11 @@ const mb = (v) => (v >= 1e9 ? (v / 1e9).toFixed(2) + " GB" : (v / 1e6).toFixed(v
 function storeBar(u) {
   if (u.store === undefined) return "";
   const pc = Math.min(100, (u.store / u.max.store) * 100), cls = pc >= 90 ? " bad" : pc >= 70 ? " warn" : "";
-  return `<div class="u${cls}" title="D1 storage (not daily): biggest database ${mb(u.store)} / ${mb(u.max.store)} (${pc.toFixed(1)}%). All ${u.dbs} D1 database${u.dbs === 1 ? "" : "s"} of the account: ${mb(u.storeAll)} / ${mb(u.max.storeAll)}"><b>Storage<em>${mb(u.store)}</em></b><div class="bar"><i style="width:${pc.toFixed(1)}%"></i></div></div>`;
+  return `<div class="u${cls}" title="Database storage (not daily): biggest database ${mb(u.store)} / ${mb(u.max.store)} (${pc.toFixed(1)}%). All ${u.dbs} database${u.dbs === 1 ? "" : "s"} of the account: ${mb(u.storeAll)} / ${mb(u.max.storeAll)}"><b>Storage<em>${mb(u.store)}</em></b><div class="bar"><i style="width:${pc.toFixed(1)}%"></i></div></div>`;
 }
 /* popup once per level (80 %, 95 %) per limit per Cloudflare day, per browser (localStorage epd_uwarn) */
 function usageWarn(u) {
-  const day = String(u.reset), names = { read: "D1 rows read", write: "D1 rows written", req: "Worker requests" };
+  const day = String(u.reset), names = { read: "Database rows read", write: "Database rows written", req: "Worker requests" };
   let seen; try { seen = JSON.parse(localStorage.getItem("epd_uwarn") || "{}"); } catch { seen = {}; }
   if (seen.day !== day) seen = { day };
   const hit = [];

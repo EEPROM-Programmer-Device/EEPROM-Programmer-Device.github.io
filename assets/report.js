@@ -265,18 +265,23 @@ function rpRender(P, b, info) {
     const hs = P.history, rows = [];
     for (let i = 0; i < hs.n; i++) {
       const code = hex(b[rpN(hs.code) + i], 2);
-      rows.push(`<tr><th>${["Last", "2", "3", "Oldest"][i] || i + 1}</th><td>${code}</td><td>${esc(hs.names?.[code] || "Unknown code")}</td><td>${b[rpN(hs.days) + i]} Days</td></tr>`);
+      rows.push(`<tr class="${code === "00" ? "rp-ok" : "rp-ng"}"><th>${["Last", "2", "3", "Oldest"][i] || i + 1}</th><td>${code}</td><td>${esc(hs.names?.[code] || "Unknown code")}</td><td>${b[rpN(hs.days) + i]} Days</td></tr>`);
     }
     pg1.push(`<table class="rp-tbl rp-hist"><thead><tr><th>History</th><th>Code</th><th>Failure history</th><th>Elapse</th></tr></thead><tbody>${rows.join("")}</tbody></table>`);
   }
   // the model can hide table rows too: "cnt:<name>", "err:<name>", "cool:F" / "cool:R" (overrides.hide)
   const hide = new Set(P.hide || []);
+  // (2026-12-10) PWRs tables in the same order as ADC: failure history before the counters (= ADC History),
+  // page 3: other tables first (= ADC error table), "x Days ago" tables last (= ADC Cooling)
+  const grids = P.grids || [], gErr = (gd) => [...(gd.rows || []), ...(gd.colSpec || [])].some((r) => r && r.code === "err");
+  const gDays = (gd) => (gd.cols || []).some((c) => /days ago/i.test(c));
+  for (const gd of grids.filter((x) => x.page !== 3 && gErr(x))) pg1.push(rpGrid(P, gd, b, hide));
   const cnts = (P.counters || []).filter((c) => !hide.has(rpCntKey(c)));
   if (cnts.length) pg1.push(`<table class="rp-tbl rp-cnt"><tbody>${cnts.map((c) =>
     `<tr><th>${esc(c.name)}</th><td>${rpWord(b, rpN(c.addr)) * (c.mul || 1)} ${esc(c.unit || "")}</td></tr>`).join("")}</tbody></table>`);
-  for (const gd of (P.grids || []).filter((x) => x.page !== 3)) pg1.push(rpGrid(P, gd, b, hide));
+  for (const gd of grids.filter((x) => x.page !== 3 && !gErr(x))) pg1.push(rpGrid(P, gd, b, hide));
   (P.graphs || []).forEach((g, i) => (i === 0 ? pg1 : pg2).push(rpGraph(P, g, b, n, i)));
-  for (const gd of (P.grids || []).filter((x) => x.page === 3)) pg3.push(rpGrid(P, gd, b, hide));
+  for (const gd of grids.filter((x) => x.page === 3 && !gDays(x))) pg3.push(rpGrid(P, gd, b, hide));
   if (P.errors) {
     const e = P.errors;                                   // row i keeps its own address even when rows above it are hidden
     const rows = e.names.map((nm, i) => [nm, i]).filter(([nm]) => !hide.has(rpErrKey(nm)));
@@ -296,6 +301,7 @@ function rpRender(P, b, info) {
       h.push(`<table class="rp-tbl rp-cool"><thead>${head}</thead><tbody>${body}</tbody></table>`);
     }
   }
+  for (const gd of grids.filter((x) => x.page === 3 && gDays(x))) pg3.push(rpGrid(P, gd, b, hide));
   return [pg1, pg2, pg3].filter((p) => p.length).map((p) => `<div class="rp-page">${p.join("")}</div>`).join("");
 }
 
@@ -314,12 +320,29 @@ function rpGrid(P, gd, b, hide) {
     if (!(at >= 0 && at + (r.size === 2 ? 1 : 0) < b.length)) return "-";
     let raw = r.size === 2 ? rpWord(b, at) : b[at];
     if (r.bit != null || r.len != null) raw = (raw >> (r.bit || 0)) & ((1 << (r.len || 1)) - 1);
+    if (r.code === "err") { const t = (P.codes || {}).err?.[String(raw)]; return t != null ? esc(t) : "Unknown code"; }   // number is in the Code column
     if (r.code) { const t = (P.codes || {})[r.code]?.[String(raw)]; return t != null ? `${esc(t)} <span class="rp-code">(${raw})</span>` : String(raw); }
     const v = raw * (r.mul ?? 1) + (r.add || 0);
     return `${Number.isInteger(v) ? v : +v.toFixed(2)}${r.unit ? " " + esc(r.unit) : ""}`;
   };
-  const head = gd.cols && gd.cols.length ? `<thead><tr><th>${esc(gd.title || "")}</th>${gd.cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>` : "";
-  return `<table class="rp-tbl rp-grid">${head}<tbody>${rows.map((r) => `<tr><th>${esc(r.name)}</th>${(r.cells || []).map((a, ci) => `<td>${cell(r, a, ci)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  /* (2026-12-10) a failure code column (code "err") gets its own "Code" column before it, like the ADC History table:
+     00 = white (no failure), any other code = light red; the text column shows only the name. Status codes stay "text (n)" */
+  const isCode = (row, ci) => ({ ...row, ...((gd.colSpec || [])[ci] || {}) }).code === "err";
+  const codeCell = (row, a, ci) => {
+    const r = { ...row, ...((gd.colSpec || [])[ci] || {}) }, at = rpN(a);
+    if (a == null || a === "" || !(at >= 0 && at + (r.size === 2 ? 1 : 0) < b.length)) return "<td>-</td>";
+    let raw = r.size === 2 ? rpWord(b, at) : b[at];
+    if (r.bit != null || r.len != null) raw = (raw >> (r.bit || 0)) & ((1 << (r.len || 1)) - 1);
+    return `<td class="${raw ? "rp-ng" : "rp-ok"}">${String(raw).padStart(2, "0")}</td>`;
+  };
+  const r0 = rows[0];
+  const head = gd.cols && gd.cols.length ? `<thead><tr><th>${esc(gd.title || "")}</th>${gd.cols.map((c, ci) =>
+    (isCode(r0, ci) ? "<th>Code</th>" : "") + `<th>${esc(c)}</th>`).join("")}</tr></thead>` : "";
+  return `<table class="rp-tbl rp-grid">${head}<tbody>${rows.map((r) => {
+    const tds = (r.cells || []).map((a, ci) => (isCode(r, ci) ? codeCell(r, a, ci) : "") + `<td>${cell(r, a, ci)}</td>`).join("");
+    const cls = tds.includes('class="rp-ng"') ? "rp-ng" : tds.includes('class="rp-ok"') ? "rp-ok" : "";   // whole row = the code's colour
+    return `<tr${cls ? ` class="${cls}"` : ""}><th>${esc(r.name)}</th>${tds.replace(/ class="rp-(ok|ng)"/g, "")}</tr>`;
+  }).join("")}</tbody></table>`;
 }
 
 /* ---------- view #report-<file id> ---------- */
@@ -531,12 +554,7 @@ $("#rp-print").addEventListener("click", async () => {
   finally { btn.disabled = false; btn.textContent = "Download PDF"; $("#rp-zoombox").style.zoom = keep; }
 });
 /* (2026-12-10) PDF straight from the file list: draw the report off screen (same renderer, SKU = file name), then the same PDF maker */
-RP.pdfBusy = false;
-async function rpQuickPdf(f, btn) {
-  if (RP.pdfBusy) return toast("Another PDF is being made, please wait", true);
-  RP.pdfBusy = true;
-  const label = btn.textContent;
-  btn.disabled = true; btn.textContent = "Making PDF…";
+async function rpQuickPdf(f) {
   const off = document.createElement("div");
   off.className = "rp-zoombox";
   off.style.cssText = "position:fixed;left:-20000px;top:0;width:1240px;pointer-events:none";
@@ -563,9 +581,65 @@ async function rpQuickPdf(f, btn) {
       if (svg && svg.clientWidth) g.style.setProperty("--rp-k", (svg.clientWidth / RPG.W).toFixed(4));
     }
     await rpPdfSave(off.querySelectorAll(".rp-page"), rpPdfName(sku, m, f));
-  } catch (e) { toast(e.message || errText(e), true); }
-  finally { off.remove(); RP.pdfBusy = false; btn.disabled = false; btn.textContent = label; }
+  } finally { off.remove(); }
 }
+
+/* (2026-12-10) PDF queue: ⬇ PDF on many files = one after another; works on every tab (the site never reloads between tabs).
+   Lost on close / refresh / sign out (a warning asks before leaving). The browser asks once to allow several downloads. */
+RP.pdfQ = [];                                            // waiting files {id, name, f}
+RP.pdfCur = null;                                        // the file being made
+RP.pdfDone = 0; RP.pdfFail = [];
+const rpPdfTotal = () => RP.pdfDone + RP.pdfFail.length + (RP.pdfCur ? 1 : 0) + RP.pdfQ.length;
+function rpPdfAdd(f) {
+  if ((RP.pdfCur && RP.pdfCur.id === f.id) || RP.pdfQ.some((x) => x.id === f.id)) return toast(f.name + " is already in the PDF queue");
+  RP.pdfQ.push({ id: f.id, name: f.name, f });
+  rpPdfUi();
+  if (!RP.pdfCur) rpPdfRun();
+}
+async function rpPdfRun() {
+  while (RP.pdfQ.length && token) {
+    RP.pdfCur = RP.pdfQ.shift();
+    rpPdfUi();
+    try { await rpQuickPdf(RP.pdfCur.f); RP.pdfDone++; }
+    catch (e) { RP.pdfFail.push(`${RP.pdfCur.name}: ${e.message || errText(e)}`); }
+    RP.pdfCur = null;
+  }
+  const fail = RP.pdfFail, done = RP.pdfDone;
+  RP.pdfQ = []; RP.pdfDone = 0; RP.pdfFail = [];
+  rpPdfUi();
+  if (fail.length) ask("PDF queue", `<p>${done} PDF made, ${fail.length} not made:</p><ul>${fail.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`, { cancel: false }).catch(() => {});
+  else if (done > 1) toast(done + " PDF downloaded");
+}
+function rpPdfCancelAll() { RP.pdfQ = []; rpPdfUi(); }
+/* row buttons + the small box at the bottom right (every tab) */
+function rpPdfUi() {
+  document.querySelectorAll("[data-rpdf]").forEach((b) => {
+    const id = Number(b.dataset.rpdf), cur = RP.pdfCur && RP.pdfCur.id === id, q = RP.pdfQ.some((x) => x.id === id);
+    if (b.dataset.lbl == null) b.dataset.lbl = b.textContent;
+    b.textContent = cur ? "Making…" : q ? "Queued" : b.dataset.lbl;
+    b.classList.toggle("rp-pdfq", cur || q);
+  });
+  let box = $("#pdfq");
+  if (!RP.pdfCur && !RP.pdfQ.length) { if (box) box.hidden = true; return; }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "pdfq"; box.className = "pdfq";
+    box.addEventListener("click", (ev) => {
+      const x = ev.target.closest("[data-qx]");
+      if (x) { RP.pdfQ = RP.pdfQ.filter((q) => String(q.id) !== x.dataset.qx); rpPdfUi(); }
+      if (ev.target.closest("[data-qall]")) rpPdfCancelAll();
+    });
+    document.body.appendChild(box);
+  }
+  box.hidden = false;
+  const n = rpPdfTotal(), at = RP.pdfDone + RP.pdfFail.length + 1;
+  box.innerHTML = `<div class="pdfq-h"><span class="pdfq-spin"></span><b>PDF ${at} / ${n}</b>
+      ${RP.pdfQ.length ? `<button type="button" class="linkbtn" data-qall title="Remove every waiting file">clear queue</button>` : ""}</div>
+    <div class="pdfq-cur" title="${esc(RP.pdfCur ? RP.pdfCur.name : "")}">${esc(RP.pdfCur ? RP.pdfCur.name : "")}</div>
+    ${RP.pdfQ.length ? `<ol class="pdfq-list">${RP.pdfQ.map((q) => `<li><span title="${esc(q.name)}">${esc(q.name)}</span>
+      <button type="button" class="pdfq-x" data-qx="${q.id}" title="Remove from the queue">✕</button></li>`).join("")}</ol>` : ""}`;
+}
+window.addEventListener("beforeunload", (ev) => { if (RP.pdfCur || RP.pdfQ.length) { ev.preventDefault(); ev.returnValue = ""; } });
 
 /* ---------- Admin: import / export report profiles (until the Models tab exists) ---------- */
 $("#rp-import").addEventListener("change", async (ev) => {
@@ -1003,6 +1077,7 @@ async function loadRpt() {
     </tr>`).join("");
   $("#rpt-rows").innerHTML = rows.length ? groupRows(rows, k + "|" + RP.zone, 5, rowsOf)
     : `<tr><td colspan="5" class="empty">No ${name} data in this zone yet.</td></tr>`;
+  rpPdfUi();                                             // Queued / Making… stay after the list redraws
   rqBadges();
 }
 /* (2026-12-09) Settings tab (ADMIN / Extra ADMIN): ADC / PWRs switch, import / export, approvals, families and models */
@@ -1028,7 +1103,7 @@ $("#rpt-rows").addEventListener("click", async (ev) => {
   if (!b) return;
   const f = RP.list.find((x) => String(x.id) === (b.dataset.rdl || b.dataset.rdel || b.dataset.rpdf));
   if (!f) return;
-  if (b.dataset.rpdf) return rpQuickPdf(f, b);
+  if (b.dataset.rpdf) return rpPdfAdd(f);
   try {
     if (b.dataset.rdl) {
       const r = await api("/api/files/" + f.id, { blob: true });

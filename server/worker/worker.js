@@ -48,7 +48,7 @@ const ALLOWED_ORIGINS = [
 const SESSION_S  = 7 * 24 * 3600;   // login lasts 7 days
 const PAIR_TTL_S = 600;             // pairing code valid 10 min
 const ONLINE_S   = 150;             // device polls every 10 s (60 s on its saver screen); seen within 150 s = online (same in app.js)
-const SEEN_EVERY = 30;              // write last_seen at most every 30 s (saves D1 writes)
+const SEEN_EVERY = 30;              // write last_seen at most every 30 s (saves Database writes)
 const FILE_MAX   = 32768;           // largest EEPROM = 256 kbit = 32 KB
 const PBKDF2_IT  = 100000;          // Workers allow up to 100000
 
@@ -304,7 +304,7 @@ async function checkPass(pw, stored) {
   return same(await hashPass(pw, salt, Number(it)), stored);
 }
 
-// ---------- sessions (signed token, no D1 write) ----------
+// ---------- sessions (signed token, no Database write) ----------
 async function hmac(env, text) {
   const key = await crypto.subtle.importKey("raw", enc.encode(env.SESSION_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return b64url(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
