@@ -281,12 +281,16 @@ function rpRender(P, b, info) {
     `<tr><th>${esc(c.name)}</th><td>${rpWord(b, rpN(c.addr)) * (c.mul || 1)} ${esc(c.unit || "")}</td></tr>`).join("")}</tbody></table>`);
   for (const gd of grids.filter((x) => x.page !== 3 && !gErr(x))) pg1.push(rpGrid(P, gd, b, hide));
   (P.graphs || []).forEach((g, i) => (i === 0 ? pg1 : pg2).push(rpGraph(P, g, b, n, i)));
-  for (const gd of grids.filter((x) => x.page === 3 && !gDays(x))) pg3.push(rpGrid(P, gd, b, hide));
+  for (const gd of grids.filter((x) => x.page === 3 && !gDays(x))) pg3.push(rpGrid(P, gd, b, hide, true));   // error tables: row colour by value
   if (P.errors) {
     const e = P.errors;                                   // row i keeps its own address even when rows above it are hidden
     const rows = e.names.map((nm, i) => [nm, i]).filter(([nm]) => !hide.has(rpErrKey(nm)));
     if (rows.length) pg3.push(`<table class="rp-tbl rp-err"><thead><tr><th>Passed days &amp; total frequency</th><th>Day from 1st</th><th>Day from last</th><th>Total frequency</th></tr></thead>
-      <tbody>${rows.map(([nm, i]) => `<tr><th>${esc(nm)}</th><td>${rpWord(b, rpN(e.first) + 2 * i)}</td><td>${rpWord(b, rpN(e.last) + 2 * i)}</td><td>${rpWord(b, rpN(e.count) + 2 * i)}</td></tr>`).join("")}</tbody></table>`);
+      <tbody>${rows.map(([nm, i]) => {
+        // (2026-12-10) like the History table: all 0 = white (never happened), any value = light red (this error happened)
+        const v = [e.first, e.last, e.count].map((a) => rpWord(b, rpN(a) + 2 * i));
+        return `<tr class="${v.some((x) => x) ? "rp-ng" : "rp-ok"}"><th>${esc(nm)}</th>${v.map((x) => `<td>${x}</td>`).join("")}</tr>`;
+      }).join("")}</tbody></table>`);
   }
   const h = pg3;
   if (P.cooling) {
@@ -309,9 +313,10 @@ function rpRender(P, b, info) {
    grid = {title, page: 1 | 3, cols: ["Days from 1st", ...], rows: [{name, cells: ["0xE77", ...], size: 1 | 2, mul, unit, code: "<P.codes name>"}]}
    a value found in P.codes[code] is shown as its text; a model hides a row with "row:<grid title>:<row name>" */
 const rpRowKey = (gd, r) => `row:${gd.title}:${r.name}`;
-function rpGrid(P, gd, b, hide) {
+function rpGrid(P, gd, b, hide, errRows) {
   const rows = (gd.rows || []).filter((r) => !hide.has(rpRowKey(gd, r)));
   if (!rows.length) return "";
+  let nz = false;                                         // errRows (PWRs error tables): a row with any value other than 0 = light red
   /* one cell: the row's settings, replaced per column by gd.colSpec[i] (e.g. failure history: code column + days column).
      size 2 = word big-endian, bit / len = bit field of a byte, value × mul + add, code = text from P.codes[code] */
   const cell = (row, a, ci) => {
@@ -323,6 +328,7 @@ function rpGrid(P, gd, b, hide) {
     if (r.code === "err") { const t = (P.codes || {}).err?.[String(raw)]; return t != null ? esc(t) : "Unknown code"; }   // number is in the Code column
     if (r.code) { const t = (P.codes || {})[r.code]?.[String(raw)]; return t != null ? `${esc(t)} <span class="rp-code">(${raw})</span>` : String(raw); }
     const v = raw * (r.mul ?? 1) + (r.add || 0);
+    if (v) nz = true;
     return `${Number.isInteger(v) ? v : +v.toFixed(2)}${r.unit ? " " + esc(r.unit) : ""}`;
   };
   /* (2026-12-10) a failure code column (code "err") gets its own "Code" column before it, like the ADC History table:
@@ -339,8 +345,10 @@ function rpGrid(P, gd, b, hide) {
   const head = gd.cols && gd.cols.length ? `<thead><tr><th>${esc(gd.title || "")}</th>${gd.cols.map((c, ci) =>
     (isCode(r0, ci) ? "<th>Code</th>" : "") + `<th>${esc(c)}</th>`).join("")}</tr></thead>` : "";
   return `<table class="rp-tbl rp-grid">${head}<tbody>${rows.map((r) => {
+    nz = false;
     const tds = (r.cells || []).map((a, ci) => (isCode(r, ci) ? codeCell(r, a, ci) : "") + `<td>${cell(r, a, ci)}</td>`).join("");
-    const cls = tds.includes('class="rp-ng"') ? "rp-ng" : tds.includes('class="rp-ok"') ? "rp-ok" : "";   // whole row = the code's colour
+    const cls = tds.includes('class="rp-ng"') ? "rp-ng" : tds.includes('class="rp-ok"') ? "rp-ok"    // whole row = the code's colour
+      : errRows ? (nz ? "rp-ng" : "rp-ok") : "";
     return `<tr${cls ? ` class="${cls}"` : ""}><th>${esc(r.name)}</th>${tds.replace(/ class="rp-(ok|ng)"/g, "")}</tr>`;
   }).join("")}</tbody></table>`;
 }
