@@ -501,29 +501,71 @@ $("#rp-paper").addEventListener("wheel", (ev) => {
   rpZoom(RP.zoom * Math.exp(-ev.deltaY * 0.0025), ev.clientX - r.left, ev.clientY - r.top);
 }, { passive: false });
 
+/* PDF: each .rp-page -> image (scale 4 + PNG: text and thin lines stay sharp when the PDF is zoomed) -> one A4 landscape page */
+async function rpPdfSave(pages, name) {
+  for (const s of RP_LIBS) await rpScript(s);
+  const pdf = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+  const PW = 297, PH = 210, M = 7;
+  for (let i = 0; i < pages.length; i++) {
+    const cv = await window.html2canvas(pages[i], { scale: 4, backgroundColor: "#ffffff", useCORS: true, logging: false });
+    const r = Math.min((PW - 2 * M) / cv.width, (PH - 2 * M) / cv.height);
+    if (i) pdf.addPage();
+    pdf.addImage(cv, "PNG", (PW - cv.width * r) / 2, M, cv.width * r, cv.height * r, undefined, "FAST");
+  }
+  pdf.save(name);
+}
+/* <SKU>_<YYYYMMDD>_<HHMMSS>.pdf (time the file was read) */
+function rpPdfName(sku, model, file) {
+  sku = (sku || "").trim().replace(/[^\w.-]+/g, "_");
+  const d = new Date(file.created_at * 1000), p = (v) => String(v).padStart(2, "0");
+  return `${sku || (model ? model.name.replace(/\s+/g, "_") : "report")}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.pdf`;
+}
 $("#rp-print").addEventListener("click", async () => {
   const pages = document.querySelectorAll("#rp-zoombox .rp-page"), btn = $("#rp-print");
   if (!pages.length) return toast("No report to save", true);
   btn.disabled = true; btn.textContent = "Making PDF…";
   const keep = RP.zoom;
   $("#rp-zoombox").style.zoom = 1;                       // the PDF is always made at 100 %
-  try {
-    for (const s of RP_LIBS) await rpScript(s);
-    const pdf = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
-    const PW = 297, PH = 210, M = 7;
-    for (let i = 0; i < pages.length; i++) {
-      // scale 4 + PNG (lossless): text and thin lines stay sharp when the PDF is zoomed (JPEG blurred them)
-      const cv = await window.html2canvas(pages[i], { scale: 4, backgroundColor: "#ffffff", useCORS: true, logging: false });
-      const r = Math.min((PW - 2 * M) / cv.width, (PH - 2 * M) / cv.height);
-      if (i) pdf.addPage();
-      pdf.addImage(cv, "PNG", (PW - cv.width * r) / 2, M, cv.width * r, cv.height * r, undefined, "FAST");
-    }
-    const sku = $("#rp-sku").value.trim().replace(/[^\w.-]+/g, "_");
-    const d = new Date(RP.file.created_at * 1000), p = (v) => String(v).padStart(2, "0");
-    pdf.save(`${sku || (RP.model ? RP.model.name.replace(/\s+/g, "_") : "report")}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.pdf`);
-  } catch (e) { toast(e.message || String(e), true); }
+  try { await rpPdfSave(pages, rpPdfName($("#rp-sku").value, RP.model, RP.file)); }
+  catch (e) { toast(e.message || String(e), true); }
   finally { btn.disabled = false; btn.textContent = "Download PDF"; $("#rp-zoombox").style.zoom = keep; }
 });
+/* (2026-12-10) PDF straight from the file list: draw the report off screen (same renderer, SKU = file name), then the same PDF maker */
+RP.pdfBusy = false;
+async function rpQuickPdf(f, btn) {
+  if (RP.pdfBusy) return toast("Another PDF is being made, please wait", true);
+  RP.pdfBusy = true;
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Making PDF…";
+  const off = document.createElement("div");
+  off.className = "rp-zoombox";
+  off.style.cssText = "position:fixed;left:-20000px;top:0;width:1240px;pointer-events:none";
+  try {
+    const kind = f.rp_kind || RP.kind;
+    const b = new Uint8Array(await (await api("/api/files/" + f.id, { blob: true })).blob.arrayBuffer());
+    if (!RP.models) await rpLoadLists(true);
+    const det = rpDetect(b, kind);
+    const m = det && RP.models.find((x) => x.kind === det.kind && x.key === det.key);
+    if (!m) throw new Error("Unknown model: open the report and pick the model");
+    const fam = await rpFamilyProfile(m.family_id);
+    const base = fam.profile && Object.keys(fam.profile).length ? fam.profile : fam.draft;
+    if (!base || !base.series) throw new Error(`${fam.name} has no report settings yet`);
+    let master = null;                                   // PWRs Software table, Master column (ADMIN only), same as the report page
+    if (kind === "pwrs" && canManage() && m.master_size) {
+      try { master = new Uint8Array(await (await api("/api/rp/masters/" + m.id, { blob: true })).blob.arrayBuffer()); } catch { master = null; }
+    }
+    const sku = f.name.replace(/\.bin$/i, "");
+    off.innerHTML = rpRender(rpProfileFor(base, m.overrides || {}), b, { file: f, model: m, sku, master });
+    off.querySelectorAll("[id]").forEach((e) => e.removeAttribute("id"));   // no duplicate ids next to the report page
+    document.body.appendChild(off);
+    for (const g of off.querySelectorAll(".rp-graph")) {                  // legend size = labels beside the graph (as rpFit)
+      const svg = g.querySelector(".rp-svg");
+      if (svg && svg.clientWidth) g.style.setProperty("--rp-k", (svg.clientWidth / RPG.W).toFixed(4));
+    }
+    await rpPdfSave(off.querySelectorAll(".rp-page"), rpPdfName(sku, m, f));
+  } catch (e) { toast(e.message || errText(e), true); }
+  finally { off.remove(); RP.pdfBusy = false; btn.disabled = false; btn.textContent = label; }
+}
 
 /* ---------- Admin: import / export report profiles (until the Models tab exists) ---------- */
 $("#rp-import").addEventListener("change", async (ev) => {
@@ -955,8 +997,9 @@ async function loadRpt() {
       <td class="c">${f.model_name ? esc(f.model_name) : f.rp_key ? `<span class="small muted">unknown ${esc(f.rp_key)}</span>` : '<span class="small muted">-</span>'}</td>
       <td class="c">${rpPubCell(f)}</td>
       <td class="c small">${esc(when(f.created_at))}</td>
-      <td class="act"><a class="btn sm primary" href="#report-${f.id}">Report</a>${canEdit()
-        ? `<button class="btn sm" data-rdl="${f.id}" type="button">Download .bin</button><button class="btn sm danger" data-rdel="${f.id}" type="button">Delete</button>` : ""}</td>
+      <td class="act"><a class="btn sm primary" href="#report-${f.id}" title="Open the report">Report</a><button class="btn sm" data-rpdf="${f.id}" type="button"${f.model_name
+          ? ' title="Download the report as PDF"' : ' disabled title="Unknown model"'}>⬇ PDF</button>${canEdit()
+        ? `<button class="btn sm" data-rdl="${f.id}" type="button" title="Download the .bin file">⬇ .bin</button><button class="btn sm danger" data-rdel="${f.id}" type="button">Delete</button>` : ""}</td>
     </tr>`).join("");
   $("#rpt-rows").innerHTML = rows.length ? groupRows(rows, k + "|" + RP.zone, 5, rowsOf)
     : `<tr><td colspan="5" class="empty">No ${name} data in this zone yet.</td></tr>`;
@@ -983,8 +1026,9 @@ $("#rpt-zones").addEventListener("click", (ev) => {
 $("#rpt-rows").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
-  const f = RP.list.find((x) => String(x.id) === (b.dataset.rdl || b.dataset.rdel));
+  const f = RP.list.find((x) => String(x.id) === (b.dataset.rdl || b.dataset.rdel || b.dataset.rpdf));
   if (!f) return;
+  if (b.dataset.rpdf) return rpQuickPdf(f, b);
   try {
     if (b.dataset.rdl) {
       const r = await api("/api/files/" + f.id, { blob: true });
