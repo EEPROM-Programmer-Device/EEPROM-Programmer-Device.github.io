@@ -571,7 +571,9 @@ async function rpVecPage(pdf, page) {
   const k = Math.min((PW - 2 * M) / pr.width, (PH - 2 * M) / pr.height);
   const ox = (PW - pr.width * k) / 2, oy = M;
   const X = (x) => ox + (x - pr.left) * k, Y = (y) => oy + (y - pr.top) * k;
-  const svgs = [];
+  // (2026-12-10) 3 passes: all backgrounds, then all borders (shared cell borders = one line, drawn once), then text.
+  // Drawing cell by cell made the next cell's background cover half of the last border and doubled shared lines (thick / double at some zooms)
+  const svgs = [], bgs = [], lines = new Map(), texts = [];
   const walk = (el) => {
     const cs = getComputedStyle(el);
     if (cs.display === "none" || cs.visibility === "hidden") return;
@@ -579,24 +581,33 @@ async function rpVecPage(pdf, page) {
     const r = el.getBoundingClientRect();
     if (el !== page && r.width && r.height) {
       const bg = rpCol(cs.backgroundColor);
-      if (bg) { pdf.setFillColor(...bg); pdf.rect(X(r.left), Y(r.top), r.width * k, r.height * k, "F"); }
+      if (bg) bgs.push([bg, r]);
+      const cell = cs.display === "table-cell" && getComputedStyle(el.closest("table") || el).borderCollapse === "collapse";
       for (const [sd, x1, y1, x2, y2, dx, dy] of [["Top", r.left, r.top, r.right, r.top, 0, 1], ["Bottom", r.left, r.bottom, r.right, r.bottom, 0, -1],
         ["Left", r.left, r.top, r.left, r.bottom, 1, 0], ["Right", r.right, r.top, r.right, r.bottom, -1, 0]]) {
         const w = parseFloat(cs["border" + sd + "Width"]), st = cs["border" + sd + "Style"], c = rpCol(cs["border" + sd + "Color"]);
         if (!w || !c || st === "none" || st === "hidden") continue;
-        const h = w / 2;                                  // the border sits inside the box
-        pdf.setDrawColor(...c); pdf.setLineWidth(w * k);
-        pdf.setLineDashPattern(st === "dashed" ? [3 * w * k, 2 * w * k] : st === "dotted" ? [w * k, w * k] : [], 0);
-        pdf.line(X(x1 + dx * h), Y(y1 + dy * h), X(x2 + dx * h), Y(y2 + dy * h));
+        const h = cell ? 0 : w / 2;                       // collapsed table: the border sits on the cell edge (shared), else inside the box
+        const q = (v) => Math.round(v * 2) / 2;          // snap to 0.5 px so both cells give the same line
+        const a = [q(x1 + dx * h), q(y1 + dy * h), q(x2 + dx * h), q(y2 + dy * h)];
+        const key = a.join(",");
+        if (!lines.has(key) || lines.get(key).w < w) lines.set(key, { a, w, c, st });
       }
-      pdf.setLineDashPattern([], 0);
     }
     for (const n of el.childNodes) {
-      if (n.nodeType === 3) rpVecText(pdf, n, cs, X, Y, k);
+      if (n.nodeType === 3) texts.push([n, cs]);
       else if (n.nodeType === 1) walk(n);
     }
   };
   walk(page);
+  for (const [bg, r] of bgs) { pdf.setFillColor(...bg); pdf.rect(X(r.left), Y(r.top), r.width * k, r.height * k, "F"); }
+  for (const { a, w, c, st } of lines.values()) {
+    pdf.setDrawColor(...c); pdf.setLineWidth(w * k);
+    pdf.setLineDashPattern(st === "dashed" ? [3 * w * k, 2 * w * k] : st === "dotted" ? [w * k, w * k] : [], 0);
+    pdf.line(X(a[0]), Y(a[1]), X(a[2]), Y(a[3]));
+  }
+  pdf.setLineDashPattern([], 0);
+  for (const [n, cs] of texts) rpVecText(pdf, n, cs, X, Y, k);
   for (const sv of svgs) {                                // graphs + legend icons: vector, Helvetica, same swaps as the text
     const r = sv.getBoundingClientRect();
     if (!r.width || !r.height) continue;
