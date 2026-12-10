@@ -524,8 +524,113 @@ $("#rp-paper").addEventListener("wheel", (ev) => {
   rpZoom(RP.zoom * Math.exp(-ev.deltaY * 0.0025), ev.clientX - r.left, ev.clientY - r.top);
 }, { passive: false });
 
-/* PDF: each .rp-page -> image (scale 3 + PNG: text and thin lines stay sharp when the PDF is zoomed) -> one A4 landscape page */
+/* (2026-12-10) vector PDF (like Excel "Save as PDF"): small file, sharp at any zoom, text can be selected.
+   Boxes / borders / text of the HTML are read from the screen and drawn with jsPDF, the graphs (SVG) with svg2pdf.js.
+   Font = Helvetica (built into every PDF reader): characters outside its set are swapped (≤ -> <=). Falls back to the image PDF on error. */
+const RP_VLIBS = [RP_LIBS[1], "https://cdn.jsdelivr.net/npm/svg2pdf.js@2.2.3/dist/svg2pdf.umd.min.js"];
+const RP_SWAP = { "≤": "<=", "≥": ">=", "✓": "OK", "✗": "x", "→": "->", "←": "<-", "⚡": "", "\u00a0": " ", "−": "-" };
+const rpPdfTxt = (t) => [...t].map((c) => RP_SWAP[c] ?? (c.charCodeAt(0) <= 255 || "–—‘’“”•…€".includes(c) ? c : "?")).join("");
+function rpCol(c) {                                       // "rgb(1, 2, 3)" / "rgba(...)" -> [r, g, b], transparent -> null
+  const m = /rgba?\(([^)]+)\)/.exec(c || "");
+  if (!m) return null;
+  const v = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+  return v.length > 3 && v[3] === 0 ? null : v.slice(0, 3);
+}
+function rpVecText(pdf, node, cs, X, Y, k) {
+  const txt = node.textContent;
+  if (!txt.trim()) return;
+  const rg = document.createRange(), words = [], re = /\S+/g;
+  let m;
+  while ((m = re.exec(txt))) {
+    rg.setStart(node, m.index); rg.setEnd(node, m.index + m[0].length);
+    const r = rg.getClientRects()[0];
+    if (r && r.width) words.push({ t: m[0], r });
+  }
+  const lines = [];                                       // wrapped text: one PDF text per screen line
+  for (const w of words) {
+    const L = lines.find((l) => Math.abs(l.top - w.r.top) < 3);
+    if (L) { L.t.push(w.t); L.left = Math.min(L.left, w.r.left); L.right = Math.max(L.right, w.r.right); L.bottom = Math.max(L.bottom, w.r.bottom); }
+    else lines.push({ t: [w.t], left: w.r.left, right: w.r.right, top: w.r.top, bottom: w.r.bottom });
+  }
+  const col = rpCol(cs.color) || [0, 0, 0], fw = parseInt(cs.fontWeight, 10) || 400;
+  const pt = parseFloat(cs.fontSize) * k * 72 / 25.4, ta = cs.textAlign;
+  pdf.setFont("helvetica", fw >= 600 ? "bold" : "normal");
+  pdf.setTextColor(...col);
+  for (const l of lines) {
+    const t = rpPdfTxt(l.t.join(" ")), wd = (l.right - l.left) * k;
+    pdf.setFontSize(pt);
+    const tw = pdf.getTextWidth(t);
+    if (tw > wd * 1.06 && wd > 0) pdf.setFontSize(pt * wd * 1.06 / tw);   // Helvetica a bit wider than Tahoma: never spill out of the cell
+    const align = ta === "center" ? "center" : ta === "right" || ta === "end" ? "right" : "left";
+    const x = align === "center" ? X((l.left + l.right) / 2) : align === "right" ? X(l.right) : X(l.left);
+    pdf.text(t, x, Y((l.top + l.bottom) / 2), { align, baseline: "middle" });
+  }
+}
+async function rpVecPage(pdf, page) {
+  const PW = 297, PH = 210, M = 7, pr = page.getBoundingClientRect();
+  const k = Math.min((PW - 2 * M) / pr.width, (PH - 2 * M) / pr.height);
+  const ox = (PW - pr.width * k) / 2, oy = M;
+  const X = (x) => ox + (x - pr.left) * k, Y = (y) => oy + (y - pr.top) * k;
+  const svgs = [];
+  const walk = (el) => {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden") return;
+    if (el.tagName.toLowerCase() === "svg") { svgs.push(el); return; }
+    const r = el.getBoundingClientRect();
+    if (el !== page && r.width && r.height) {
+      const bg = rpCol(cs.backgroundColor);
+      if (bg) { pdf.setFillColor(...bg); pdf.rect(X(r.left), Y(r.top), r.width * k, r.height * k, "F"); }
+      for (const [sd, x1, y1, x2, y2, dx, dy] of [["Top", r.left, r.top, r.right, r.top, 0, 1], ["Bottom", r.left, r.bottom, r.right, r.bottom, 0, -1],
+        ["Left", r.left, r.top, r.left, r.bottom, 1, 0], ["Right", r.right, r.top, r.right, r.bottom, -1, 0]]) {
+        const w = parseFloat(cs["border" + sd + "Width"]), st = cs["border" + sd + "Style"], c = rpCol(cs["border" + sd + "Color"]);
+        if (!w || !c || st === "none" || st === "hidden") continue;
+        const h = w / 2;                                  // the border sits inside the box
+        pdf.setDrawColor(...c); pdf.setLineWidth(w * k);
+        pdf.setLineDashPattern(st === "dashed" ? [3 * w * k, 2 * w * k] : st === "dotted" ? [w * k, w * k] : [], 0);
+        pdf.line(X(x1 + dx * h), Y(y1 + dy * h), X(x2 + dx * h), Y(y2 + dy * h));
+      }
+      pdf.setLineDashPattern([], 0);
+    }
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) rpVecText(pdf, n, cs, X, Y, k);
+      else if (n.nodeType === 1) walk(n);
+    }
+  };
+  walk(page);
+  for (const sv of svgs) {                                // graphs + legend icons: vector, Helvetica, same swaps as the text
+    const r = sv.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const keep = [];
+    const tw = document.createTreeWalker(sv, NodeFilter.SHOW_TEXT);
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) { const t = rpPdfTxt(n.nodeValue); if (t !== n.nodeValue) { keep.push([n, n.nodeValue]); n.nodeValue = t; } }
+    const fonts = [...sv.querySelectorAll("[font-family]")].concat(sv.hasAttribute("font-family") ? [sv] : []).map((e) => [e, e.getAttribute("font-family")]);
+    fonts.forEach(([e]) => e.setAttribute("font-family", "helvetica"));
+    try {
+      if (pdf.svg) await pdf.svg(sv, { x: X(r.left), y: Y(r.top), width: r.width * k, height: r.height * k });
+      else await window.svg2pdf.svg2pdf(sv, pdf, { x: X(r.left), y: Y(r.top), width: r.width * k, height: r.height * k });
+    } finally {
+      keep.forEach(([n, v]) => { n.nodeValue = v; });
+      fonts.forEach(([e, v]) => e.setAttribute("font-family", v));
+    }
+  }
+}
 async function rpPdfSave(pages, name) {
+  try {
+    for (const s of RP_VLIBS) await rpScript(s);
+    const pdf = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+    for (let i = 0; i < pages.length; i++) {
+      if (i) pdf.addPage();
+      await new Promise((ok) => setTimeout(ok, 0));       // let clicks / tab changes in between pages
+      await rpVecPage(pdf, pages[i]);
+    }
+    pdf.save(name);
+  } catch (e) {
+    console.warn("vector PDF failed, making the image PDF", e);
+    await rpPdfSaveRaster(pages, name);
+  }
+}
+/* PDF: each .rp-page -> image (scale 3 + PNG: text and thin lines stay sharp when the PDF is zoomed) -> one A4 landscape page */
+async function rpPdfSaveRaster(pages, name) {
   for (const s of RP_LIBS) await rpScript(s);
   const pdf = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
   const PW = 297, PH = 210, M = 7;
@@ -562,7 +667,7 @@ $("#rp-print").addEventListener("click", async () => {
 /* (2026-12-10) 🎨 Colors: try table colours on the report (CSS variables on :root, also used by the PDF).
    Kept in this browser only (localStorage epd_rpc); "Copy colors" = the values to send, to make them the default in app.css */
 const RPC = [["card", "Card Type label"], ["card-fg", "Card Type text"], ["head", "Table header"], ["head-fg", "Table header text"],
-  ["key", "SKU / counter names"], ["key-fg", "SKU / counter text"], ["row", "Row names"], ["row-fg", "Row name text"],
+  ["key", "SKU"], ["key-fg", "SKU text"], ["cnt", "Counter names"], ["cnt-fg", "Counter name text"], ["row", "Row names"], ["row-fg", "Row name text"],
   ["ok", "Row: code 00"], ["ng", "Row: failure code"], ["old", "Read differs from master"]];
 const rpcDefault = (k) => getComputedStyle(document.documentElement).getPropertyValue("--rpc-" + k).trim();   // from app.css (inline value removed first)
 let RPC_SAVED = {};

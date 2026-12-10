@@ -275,9 +275,9 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-prog { font-size: 9px; color: #000; }
 .rp-date { font-size: 9px; text-align: right; }
 .rp-card { display: inline-flex; border: 1.5px solid #000; font: 700 14px Tahoma, Verdana, sans-serif; }
-/* (2026-12-10) report colours = variables: defaults here, the 🎨 Colors panel overrides them on :root (this browser only) */
-:root { --rpc-card: #782170; --rpc-card-fg: #ffffff; --rpc-head: #782170; --rpc-head-fg: #ffffff; --rpc-key: #782170; --rpc-key-fg: #ffffff;
-  --rpc-row: #ecd6f0; --rpc-row-fg: #000000; --rpc-ok: #ffffff; --rpc-ng: #ffc7ce; --rpc-old: #fff2cc; }
+/* (2026-12-10) report colours = variables: defaults here (user's blue set), the 🎨 Colors panel overrides them on :root (this browser only) */
+:root { --rpc-card: #030b77; --rpc-card-fg: #ffffff; --rpc-head: #434ccb; --rpc-head-fg: #ffffff; --rpc-key: #434ccb; --rpc-key-fg: #f2eeee;
+  --rpc-cnt: #d7dafe; --rpc-cnt-fg: #000000; --rpc-row: #d7dafe; --rpc-row-fg: #000000; --rpc-ok: #ffffff; --rpc-ng: #ffc7ce; --rpc-old: #fff2cc; }
 .rp-card span { background: var(--rpc-card); color: var(--rpc-card-fg); padding: 3px 16px; }
 .rp-card b { padding: 3px 10px; min-width: 80px; text-align: center; }
 .rp-tbl { border-collapse: collapse; margin: 0 0 14px; font-size: 9px; }
@@ -297,7 +297,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .rp-hist th, .rp-hist td { min-width: 54px; }
 .rp-tbl tr.rp-ok td { background: var(--rpc-ok); }      /* code 00 = no failure: whole row (ADC History + PWRs failure history), row name stays purple */
 .rp-tbl tr.rp-ng td { background: var(--rpc-ng); }   /* failure code = light red, whole row */
-.rp-cnt th { background: var(--rpc-key) !important; color: var(--rpc-key-fg) !important; text-align: left; width: 150px; }
+.rp-cnt th { background: var(--rpc-cnt) !important; color: var(--rpc-cnt-fg) !important; text-align: left; width: 150px; }
 .rp-cnt td { text-align: right; width: 150px; }
 .rp-grid tbody th { text-align: left; min-width: 150px; }
 .rp-grid td { min-width: 54px; }
