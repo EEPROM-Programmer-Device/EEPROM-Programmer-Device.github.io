@@ -463,3 +463,25 @@ tbody tr[hidden] { display: none !important; }
 .rpc-row input.rpc-hex { width: 9ch; font: 12px var(--f-mono, monospace); padding: 3px 6px; }
 .rpc-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .rpc-note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+
+/* Export JSON chooser (report.js #rp-export) */
+.xp-mode { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.xp-hint { font-size: 13px; margin: 0 0 8px; }
+.xp-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.xp-tools .xp-q { flex: 1 1 220px; min-width: 0; }
+.xp-list { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; }
+.xp-fam { border-bottom: 1px solid var(--line); padding: 4px 0; }
+.xp-fam:last-child { border-bottom: 0; }
+.xp-frow { display: flex; align-items: center; gap: 8px; }
+.xp-frow label { flex: 1; min-width: 0; cursor: pointer; }
+.xp-tog { background: none; border: 0; color: inherit; cursor: pointer; font-size: 14px; width: 22px; padding: 0; }
+.xp-mods { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 6px 30px; }
+.xp-m { cursor: pointer; font-size: 13.5px; }
+.xp-m code { margin-right: 4px; }
+/* the dialog is a .form: its labels are columns and inputs are boxes, so set rows / real checkboxes here */
+.dlg .xp-mode label, .dlg .xp-frow label, .dlg .xp-m { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--fg); }
+.dlg .xp-mode input, .dlg .xp-frow input, .dlg .xp-m input { width: 15px; height: 15px; margin: 0; padding: 0; flex: none; accent-color: #36f1a0; }
+.dlg .xp-frow label b { color: var(--head); }
+.dlg .xp-m { display: flex; font-size: 13.5px; }
+.dlg .xp-m[hidden], .dlg .xp-fam[hidden] { display: none; }
+.dlg .xp-mods[hidden], .dlg .xp-pick[hidden] { display: none; }

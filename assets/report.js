@@ -905,15 +905,113 @@ $("#rp-wipe").addEventListener("click", async () => {
   toast(`${name} settings deleted`);
   RP.models = null; RQ.approvers = null; loadRpt();
 });
+/* Export JSON (2026-12-11 user): popup = everything, or tick families (graph settings) / models to take.
+ * Filtering is done here on the full export, so the Worker is unchanged and the file format is the same as before. */
 $("#rp-export").addEventListener("click", async () => {
-  try {
-    const data = await api("/api/rp/export?kind=" + RP.kind);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
-    a.download = RP.kind + "_report_settings_" + new Date().toISOString().slice(0, 10) + ".json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  } catch (e) { toast(errText(e), true); }
+  let data;
+  try { data = await api("/api/rp/export?kind=" + RP.kind); } catch (e) { toast(errText(e), true); return; }
+  const fams = data.families || [], mods = data.models || [];
+  const byFam = new Map(fams.map((f) => [f.name, []]));
+  const loose = [];                                       // a model whose family is not in the list (should not happen)
+  mods.forEach((m, i) => (byFam.get(m.family) || loose).push(i));
+  const rows = fams.map((f, fi) => {
+    const ms = byFam.get(f.name);
+    return `<div class="xp-fam" data-fi="${fi}">
+      <div class="xp-frow"><button type="button" class="xp-tog" aria-label="Show models">▸</button>
+        <label><input type="checkbox" class="xp-f" data-fi="${fi}"> <b>${esc(f.name)}</b>${f.group ? ` <span class="muted">${esc(f.group)}</span>` : ""}</label>
+        <span class="muted xp-n">${ms.length} model${ms.length === 1 ? "" : "s"}</span></div>
+      <div class="xp-mods" hidden>${ms.map((i) => `<label class="xp-m"><input type="checkbox" class="xp-mc" data-mi="${i}">
+        <code>${esc(mods[i].key)}</code> ${esc(mods[i].name)}</label>`).join("") || '<span class="muted">No models</span>'}</div></div>`;
+  }).join("");
+  const body = `<div class="xp"><div class="xp-mode">
+      <label><input type="radio" name="xpmode" value="all" checked> Everything (${fams.length} famil${fams.length === 1 ? "y" : "ies"}, ${mods.length} model${mods.length === 1 ? "" : "s"})</label>
+      <label><input type="radio" name="xpmode" value="pick"> Choose what to export</label></div>
+    <div class="xp-pick" hidden>
+      <p class="muted xp-hint">Tick a family = its settings (graphs, tables) and all its models. Open ▸ to untick models, or tick only some models without the family
+        (the place you import into must already have that family).</p>
+      <div class="xp-tools"><input type="search" class="xp-q" placeholder="Search family / model key / name">
+        <button type="button" class="btn sm xp-all">Tick all</button><button type="button" class="btn sm xp-none">Clear</button>
+        <span class="muted xp-sum"></span></div>
+      <div class="xp-list">${rows}</div></div></div>
+    <p class="msg" id="dlg-msg"></p>`;
+  let pick = null;
+  const p = ask(`Export ${RP.kind === "pwrs" ? "PWRs" : "ADC"} settings`, body, { ok: "Export", onOk: (form) => {
+    if (form.querySelector("input[name=xpmode]:checked").value === "all") { pick = null; return ""; }
+    const f = [...form.querySelectorAll(".xp-f:checked")].map((x) => +x.dataset.fi);
+    const m = [...form.querySelectorAll(".xp-mc:checked")].map((x) => +x.dataset.mi);
+    if (!f.length && !m.length) return "Tick at least one family or model.";
+    pick = { f, m };
+    return "";
+  } });
+  const dlg = $("#dlg"), box = $("#dlg-body .xp");       // new element each time: listeners do not pile up on #dlg-body
+  dlg.classList.add("dlg-wide");
+  const sum = () => {
+    const nf = box.querySelectorAll(".xp-f:checked").length, nm = box.querySelectorAll(".xp-mc:checked").length;
+    box.querySelector(".xp-sum").textContent = `${nf} famil${nf === 1 ? "y" : "ies"}, ${nm} model${nm === 1 ? "" : "s"}`;
+  };
+  // a family's box: ticked = all its models ticked; some models only = half-ticked look (the family settings are not taken)
+  const famState = (fam) => {
+    const all = [...fam.querySelectorAll(".xp-mc")], on = all.filter((x) => x.checked).length, f = fam.querySelector(".xp-f");
+    f.indeterminate = !f.checked && on > 0;
+  };
+  box.querySelectorAll("input[name=xpmode]").forEach((r) => r.addEventListener("change", () => {
+    box.querySelector(".xp-pick").hidden = r.value !== "pick" || !r.checked;
+  }));
+  box.addEventListener("click", (ev) => {
+    const t = ev.target.closest(".xp-tog");
+    if (!t) return;
+    const m = t.closest(".xp-fam").querySelector(".xp-mods");
+    m.hidden = !m.hidden; t.textContent = m.hidden ? "▸" : "▾";
+  });
+  box.addEventListener("change", (ev) => {
+    const t = ev.target, fam = t.closest(".xp-fam");
+    if (t.classList.contains("xp-f")) fam.querySelectorAll(".xp-mc").forEach((x) => { x.checked = t.checked; });
+    if (fam) famState(fam);
+    sum();
+  });
+  const setAll = (on) => {
+    box.querySelectorAll(".xp-fam").forEach((fam) => {
+      if (fam.hidden) return;                             // only what the search shows
+      const ms = [...fam.querySelectorAll(".xp-m")], shown = ms.filter((l) => !l.hidden);
+      shown.forEach((l) => { l.querySelector(".xp-mc").checked = on; });
+      // family settings only when the whole family is shown (search matched the family, not just some of its models)
+      if (!on || shown.length === ms.length) fam.querySelector(".xp-f").checked = on;
+      famState(fam);
+    });
+    sum();
+  };
+  box.querySelector(".xp-all").addEventListener("click", () => setAll(true));
+  box.querySelector(".xp-none").addEventListener("click", () => setAll(false));
+  box.querySelector(".xp-q").addEventListener("input", (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    box.querySelectorAll(".xp-fam").forEach((fam) => {
+      const f = fams[+fam.dataset.fi];
+      const famHit = !q || f.name.toLowerCase().includes(q) || String(f.group || "").toLowerCase().includes(q);
+      let any = false;
+      fam.querySelectorAll(".xp-m").forEach((l) => {
+        const m = mods[+l.querySelector(".xp-mc").dataset.mi];
+        const hit = famHit || m.key.toLowerCase().includes(q) || String(m.name).toLowerCase().includes(q);
+        l.hidden = !hit; any = any || hit;
+      });
+      fam.hidden = !famHit && !any;
+      if (q && any && !famHit) { fam.querySelector(".xp-mods").hidden = false; fam.querySelector(".xp-tog").textContent = "▾"; }
+    });
+  });
+  sum();
+  const ok = await p;
+  dlg.classList.remove("dlg-wide");
+  if (!ok) return;
+  let out = data, tag = "";
+  if (pick) {
+    out = { ...data, families: pick.f.map((i) => fams[i]), models: pick.m.map((i) => mods[i]) };
+    tag = "_part";
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }));
+  a.download = RP.kind + "_report_settings" + tag + "_" + new Date().toISOString().slice(0, 10) + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  if (pick) toast(`Exported ${out.families.length} famil${out.families.length === 1 ? "y" : "ies"}, ${out.models.length} model${out.models.length === 1 ? "" : "s"}`);
 });
 RP.open = new Set();                                      // families opened in the settings list
 RP.openG = new Set();                                     // PWRs series opened (tree: series -> software -> models)
