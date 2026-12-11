@@ -112,17 +112,17 @@ function feDraw() {
       ${feField("EEPROM size", feIn(["size"], "num", { ph: "4096" }), "bytes")}
       ${feField("Thermistor supply", feIn(["vsupply"], "num", { ph: "5" }), "V")}
     </div>
-    ${FE.fam.kind === "pwrs" ? `<h4 class="fe-h">Identify the model <span class="hint">drawing no. beside the checksum; a file of this size whose checksum is right here is read as this family's</span></h4><div class="fe-grid">
+    ${FE.fam.kind === "pwrs" ? `<h4 class="fe-h">Identify the model <a class="fe-help" href="help.html#f-ident" target="_blank" rel="noopener">guide ↗</a> <span class="hint">drawing no. beside the checksum; a file of this size whose checksum is right here is read as this family's</span></h4><div class="fe-grid">
       ${feField("Checksum at", feIn(["ident", "sum"], "hex", { ph: "0x3FE" }), "2 bytes")}
       ${feField("Drawing no. at", feIn(["ident", "dwg"], "hex", { ph: "0x3FA" }), "3 bytes")}
       ${feField("Group at", feIn(["ident", "grp"], "hex", { ph: "0x3FD" }), "1 byte")}
     </div>
-    <h4 class="fe-h">Software version <span class="hint">traceability byte: upper 4 bits = main, lower 4 bits = compressor (1-9, 10 = A ...); empty address = no Software table.
+    <h4 class="fe-h">Software version <a class="fe-help" href="help.html#f-ver" target="_blank" rel="noopener">guide ↗</a> <span class="hint">traceability byte: upper 4 bits = main, lower 4 bits = compressor (1-9, 10 = A ...); empty address = no Software table.
       The compressor name differs per model: set it in Edit model</span></h4><div class="fe-grid">
       ${feField("Version at", feIn(["ident", "ver"], "hex", { ph: "0x405" }), "1 byte")}
       ${feField("Main name", feIn(["ident", "main"], "text", { ph: "HNB" }), "e.g. HNB -> HNB1")}
     </div>` : ""}
-    <h4 class="fe-h">Log (graphs)</h4><div class="fe-grid">
+    <h4 class="fe-h">Log (graphs) <a class="fe-help" href="help.html#f-log" target="_blank" rel="noopener">guide ↗</a></h4><div class="fe-grid">
       ${feField("Points", feIn(["log", "points"], "num", { ph: "252" }), "per series")}
       ${feField("Number of data at", feIn(["log", "count"], "hex", { ph: "0xF54" }), "1 byte")}
       ${feField("Days", feIn(["log", "days"], "num", { ph: "21" }))}
@@ -130,14 +130,14 @@ function feDraw() {
       ${feField("Index 0 = newest", feIn(["log", "newestFirst"], "bool"), "drawn at the right")}
       ${feField("X axis label", feIn(["log", "label"], "text", { ph: "Recording data per 2 hour for 21 days" }))}
     </div>
-    <h4 class="fe-h">Voltage (series convert = volt)</h4><div class="fe-grid">
+    <h4 class="fe-h">Voltage (series convert = volt) <a class="fe-help" href="help.html#f-volt" target="_blank" rel="noopener">guide ↗</a></h4><div class="fe-grid">
       ${feField("Supply vs", feIn(["volt", "vs"], "num", { ph: "5" }), "V")}
       ${feField("Divider ratio", feIn(["volt", "ratio"], "num", { ph: "0.005656" }))}
       ${feField("Peak factor", feIn(["volt", "peak"], "num", { ph: "1.414" }))}
     </div>`;
   } else if (FE.tab === "sensors") {
     const used = (k) => ser.filter((s) => P.series[s].sensor === k).length;
-    b.innerHTML = `<p class="muted small-note">Thermistor: T = 1 / (ln(R / R0) / B + 1 / (273.15 + T0)) − 273.15, R from the divider with R pair. Renaming a sensor also renames it in Series.</p>
+    b.innerHTML = `<p class="muted small-note">Thermistor: T = 1 / (ln(R / R0) / B + 1 / (273.15 + T0)) − 273.15, R from the divider with R pair. Renaming a sensor also renames it in Series. <a class="fe-help" href="help.html#f-sensors" target="_blank" rel="noopener">guide ↗</a></p>
     <div class="table-wrap"><table class="tbl fe-tbl"><thead><tr><th>Name</th><th class="c">T0 °C</th><th class="c">B</th><th class="c">R0 kΩ</th><th class="c">R pair kΩ</th><th class="c">Used by</th><th></th></tr></thead>
     <tbody>${sens.map((k) => `<tr>${feTd(`<input class="mono" value="${esc(k)}" data-ren="${fePath(["sensors"])}" data-old="${esc(k)}" style="width:8ch">`)}
       ${[0, 1, 2, 3].map((i) => feTd(feIn(["sensors", k, i], "num", { w: "9ch" }), "c")).join("")}

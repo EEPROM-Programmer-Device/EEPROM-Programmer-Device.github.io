@@ -43,7 +43,7 @@
   <nav class="toc" aria-label="Contents">
     <a href="#idea">หลักการ</a><a href="#steps">ขั้นตอน</a><a href="#model">เพิ่ม / แก้รุ่น</a><a href="#hide">ช่อง Show on the report</a>
     <a href="#bundle">ไฟล์ JSON</a><a href="#family">ตระกูล (profile)</a><a href="#series">series</a><a href="#graphs">graphs</a>
-    <a href="#tables">ตาราง</a><a href="#overrides">overrides ของรุ่น</a><a href="#check">เช็คก่อน Publish</a><a href="#editor">หน้าแก้ตระกูล</a><a href="#approve">การอนุมัติ</a>
+    <a href="#tables">ตาราง</a><a href="#overrides">overrides ของรุ่น</a><a href="#check">เช็คก่อน Publish</a><a href="#editor">หน้าแก้ตระกูล</a><a href="#approve">การอนุมัติ</a><a href="#fields">ความหมายทีละช่อง</a>
   </nav>
 
   <h2 id="idea">1. หลักการ: ตระกูล (Family) กับ รุ่น (Model)</h2>
@@ -51,7 +51,7 @@
     <tr><th></th><th>ตระกูล (Family)</th><th>รุ่น (Model)</th></tr>
     <tr><td>คืออะไร</td><td>แผนที่ EEPROM + วิธีแปลงค่า + หน้าตากราฟ / ตาราง ของบอร์ดกลุ่มหนึ่ง</td><td>เลขที่อ่านจากชิป → ใช้ตระกูลไหน + ซ่อนอะไร</td></tr>
     <tr><td>ต่างกันเมื่อ</td><td>address เดียวกันแต่<b>ความหมายต่างกัน</b>, แปลงค่าคนละสูตร, มีกราฟ / ตารางที่อีกกลุ่มไม่มี</td><td>รุ่นเล็ก<b>ไม่มี</b>บางอย่าง (เช่น ไม่มี Vacuum, ไม่มี Ice maker)</td></tr>
-    <tr><td>แก้ที่ไหน</td><td>หน้าเว็บ: ปุ่ม <b>Edit</b> ในตาราง Families (หัวข้อ 12) หรือไฟล์ JSON → Import → Publish</td><td>หน้าเว็บ: + Add model / Edit (ไม่ต้องใช้ JSON)</td></tr>
+    <tr><td>แก้ที่ไหน</td><td>หน้าเว็บ: ปุ่ม <b>Edit</b> ในตาราง Families (หัวข้อ 12) หรือไฟล์ JSON → Import → Publish</td><td>หน้าเว็บ: + Add model to &lt;ตระกูล&gt; / Edit (ไม่ต้องใช้ JSON)</td></tr>
     <tr><td>ตัวอย่าง</td><td>BONA, ALP78, HOSHI, FUJI</td><td>BONA H10 / H20 / H30 / H50</td></tr>
   </table></div>
   <p>หลักง่ายๆ: <b>ตระกูล = ชุดที่ครบที่สุด</b> (เช่น แบบรุ่นใหญ่สุด) แล้ว<b>แต่ละรุ่นเอาติ๊กออก</b>ในสิ่งที่ไม่มี</p>
@@ -68,8 +68,8 @@
 
   <h2 id="steps">2. ขั้นตอนที่ใช้บ่อย</h2>
   <ol>
-    <li><b>รุ่นใหม่ในตระกูลที่มีอยู่แล้ว</b> (บ่อยที่สุด): + Add model → ใส่ key, ชื่อ, เลือกตระกูล → เอาติ๊กออกในสิ่งที่รุ่นนี้ไม่มี → Save</li>
-    <li><b>ตระกูลใหม่</b>: เปิดตระกูลที่ใกล้ที่สุด (Edit) → <b>Duplicate</b> → แก้ส่วนที่ต่าง ดู Preview → Save draft → <b>Publish</b> → ย้ายรุ่นมาตระกูลใหม่ด้วย Edit model</li>
+    <li><b>รุ่นใหม่ในตระกูลที่มีอยู่แล้ว</b> (บ่อยที่สุด): เปิดตระกูล (▸) → <b>+ Add model to &lt;ตระกูล&gt;</b> → ใส่ key, ชื่อ → เอาติ๊กออกในสิ่งที่รุ่นนี้ไม่มี → Save</li>
+    <li><b>ตระกูลใหม่</b>: ปุ่ม <b>+ Add family</b> บนหัวตาราง → ตั้งชื่อ (PWRs: Series) → Start from = <i>Copy of</i> ตระกูลที่ใกล้ที่สุด (หรือ Empty) → หน้าแก้ตระกูลเปิดเอง → แก้ส่วนที่ต่าง ดู Preview → Save draft → เพิ่มรุ่นด้วย + Add model to &lt;ตระกูล&gt; หรือย้ายรุ่นเดิมมาด้วย Edit model → <b>Publish</b> (ปุ่ม Duplicate ในหน้าแก้ตระกูลก็ได้ผลเหมือน Copy of)</li>
     <li><b>แก้ตระกูลเดิม</b>: Edit → แก้ → Save draft (ยังไม่มีผลกับรายงาน) → ดู Preview กับไฟล์จริง → Publish</li>
     <li>ทางเลือก: Export JSON → แก้ในเครื่อง → Import (ตระกูลชื่อเดิมจะได้<b>ร่าง</b>) → Publish</li>
   </ol>
@@ -128,7 +128,7 @@
     <tr><td>log.label</td><td>ข้อความใต้แกน X</td><td><code>"Recording data per 2 hour for 21 days"</code></td></tr>
     <tr><td>vsupply</td><td>แรงดันอ้างอิง ADC ของเซนเซอร์ (V)</td><td><code>5</code></td></tr>
     <tr><td>sensors</td><td>ค่า thermistor ต่อเซนเซอร์: <code>[T0 °C, B, R0 kΩ, R pair kΩ]</code></td><td><code>"F": [-20, 3770, 18.9, 21]</code></td></tr>
-    <tr><td>volt</td><td>แปลงแรงดันไฟเข้า: <code>vs</code> แรงดันอ้างอิง, <code>ratio</code> อัตราแบ่งแรงดัน, <code>peak</code> 1.414 (peak → RMS)</td><td><code>{"vs": 5, "ratio": 0.00566, "peak": 1.414}</code></td></tr>
+    <tr><td>volt</td><td>แปลงแรงดันไฟเข้า: <code>vs</code> แรงดันอ้างอิง, <code>ratio</code> อัตราแบ่งแรงดัน, <code>peak</code> 1.414 (peak → RMS) · <a href="#f-volt">อธิบาย</a></td><td><code>{"vs": 5, "ratio": 0.00566, "peak": 1.414}</code></td></tr>
     <tr><td>tables</td><td>ตารางแปลงค่า 256 ช่อง (index = ค่าไบต์, null = ใช้ไม่ได้)</td><td><code>"humid": [null, …]</code></td></tr>
     <tr><td>series</td><td>ข้อมูลแต่ละช่อง อ่านจากไหน แปลงอย่างไร (หัวข้อ 7)</td><td></td></tr>
     <tr><td>graphs</td><td>กราฟ 1, 2, 3 … (หัวข้อ 8) กราฟแรกอยู่หน้า 1 ที่เหลือหน้า 2</td><td></td></tr>
@@ -154,7 +154,7 @@
     <tr><td>field</td><td>บิต <code>bit</code> .. <code>bit</code>+<code>len</code>−1 ของไบต์ × <code>mul</code> + <code>add</code> (PWRs: ค่าตั้ง, เวลาเปิดประตู)</td><td><code>bit</code>, <code>len</code>, <code>mul</code>, <code>add</code></td></tr>
     <tr><td>lin</td><td>ไบต์ × <code>mul</code> + <code>add</code> (PWRs: แรงดัน, ความชื้น)</td><td><code>mul</code>, <code>add</code></td></tr>
     <tr><td>table</td><td>ค่าจาก <code>tables[ชื่อ][ไบต์]</code></td><td><code>table</code></td></tr>
-    <tr><td>volt</td><td>แรงดัน AC จากช่อง <code>volt</code></td><td></td></tr>
+    <tr><td>volt</td><td>แรงดันไฟบ้าน (V RMS) จากช่อง <code>volt</code> ของตระกูล: Supply vs × ไบต์ / 255 ÷ Divider ratio ÷ Peak factor (<a href="#f-volt">อธิบาย + ตัวอย่าง</a>)</td><td></td></tr>
   </table></div>
 
   <h2 id="graphs">8. <code>graphs</code>: กราฟและรายการในกราฟ</h2>
@@ -281,6 +281,119 @@
   <p><b>ตรวจคำขอ</b>: แท็บ <b>Settings</b> มีตัวเลขบอกจำนวนคำขอที่รอเรา (แยกบนปุ่ม ADC / PWRs) → <b>Approvals</b> (แบ่งเป็น <i>Waiting approval</i> กับ <i>Approved</i> = 30 รายการล่าสุดที่จบแล้ว รวม reject / cancel) → <b>Review</b>
     หน้าต่างแสดงสิ่งที่เปลี่ยน (ก่อน / หลัง) และ Preview รายงานด้วยร่างที่ขอ (เลือกไฟล์ + รุ่นได้) · ไม่มีอีเมลแจ้ง</p>
   <p><b>History</b> ของตระกูลบอกว่าเวอร์ชันไหนใครอนุมัติ หรือ override พร้อมเหตุผล</p>
+  <h2 id="fields">14. ความหมายช่องในหน้าแก้ตระกูล ทีละช่อง</h2>
+  <p>ช่องเรียงตามที่เห็นในหน้า Edit ตระกูล · ตัวเลขในตัวอย่างเป็นค่าสมมติ ใช้อธิบายวิธีคิดเท่านั้น · address เขียนเป็นเลขฐาน 16 เช่น <code>0x100</code></p>
+
+  <h3 id="f-general">แท็บ General: ช่องบน</h3>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>คืออะไร</th><th>ใส่อะไร</th></tr>
+    <tr><td>Family name</td><td>ชื่อตระกูล ขึ้นในรายการและป้าย Card Type ใช้ชื่อรุ่นแทนถ้ามี</td><td>ADC เช่น <code>BONA</code> · PWRs = ชื่อ software เช่น <code>RX-00AB1</code></td></tr>
+    <tr><td>Series (tree)</td><td>PWRs เท่านั้น: กลุ่มที่ software นี้อยู่ในรายการ ไม่มีผลกับรายงาน</td><td>เช่น <code>AB</code></td></tr>
+    <tr><td>EEPROM size</td><td>ขนาดไฟล์ .bin ของตระกูลนี้ (ไบต์) ไฟล์ขนาดอื่นใช้ตระกูลนี้ไม่ได้ และ address ทุกช่องต้องน้อยกว่าค่านี้</td><td>4 KB = <code>4096</code>, 2 KB = <code>2048</code></td></tr>
+    <tr><td>Thermistor supply</td><td>แรงดันไฟเลี้ยงวงจรแบ่งแรงดันของเทอร์มิสเตอร์ = แรงดันเต็มสเกลของ ADC บนบอร์ดตู้เย็น (ไบต์ 255 = แรงดันนี้)</td><td>บอร์ด 5 V = <code>5</code> · บอร์ด 3.3 V = <code>3.3</code></td></tr>
+  </table></div>
+
+  <h3 id="f-ident">แท็บ General: Identify the model (PWRs)</h3>
+  <p>ใช้หาว่าไฟล์ที่อ่านมาเป็นรุ่นไหน: เว็บลองทุกตระกูลที่ขนาดตรง ตระกูลที่ checksum ตรงตำแหน่ง <b>Checksum at</b> ถือว่าใช่ แล้วอ่านเบอร์ drawing ไปหารุ่น</p>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>คืออะไร</th><th>ตัวอย่าง</th></tr>
+    <tr><td>Checksum at</td><td>address ไบต์แรกของ checksum 2 ไบต์ (ไบต์บนก่อน) · สูตร = 0xFFFF − ผลรวมไบต์ 0 ถึงก่อนตำแหน่งนี้</td><td><code>0x100</code> → checksum อยู่ที่ 0x100–0x101</td></tr>
+    <tr><td>Drawing no. at</td><td>address ของเลข drawing 3 ไบต์ (24 บิต ไบต์บนก่อน) → แสดงเป็น <code>HH</code> + เลข 7 หลัก</td><td>ไบต์ <code>00 30 39</code> = 12345 → <code>HH0012345</code></td></tr>
+    <tr><td>Group at</td><td>address ของตัวอักษรท้ายเบอร์ 1 ไบต์ (1 = A, 2 = B … ข้ามบางตัวตามสเปก)</td><td><code>01</code> → <code>HH0012345A</code></td></tr>
+  </table></div>
+
+  <h3 id="f-ver">แท็บ General: Software version (PWRs)</h3>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>คืออะไร</th><th>ตัวอย่าง</th></tr>
+    <tr><td>Version at</td><td>address ของไบต์ version ใน traceability: 4 บิตบน = Main, 4 บิตล่าง = Compressor (1–9 แล้ว 10 = A, 11 = B …, 0 = ไม่มี) · เว้นว่าง = ไม่มีตาราง Software ในรายงาน</td><td>ไบต์ <code>0x23</code> → Main 2, Comp 3</td></tr>
+    <tr><td>Main name</td><td>ข้อความหน้าตัวเลข Main</td><td><code>AB</code> + 2 → <code>AB2</code></td></tr>
+  </table></div>
+  <p>ชื่อหน้าตัวเลข Compressor ต่างกันต่อรุ่น ตั้งที่ Edit model → <b>Compressor software</b></p>
+
+  <h3 id="f-log">แท็บ General: Log (graphs)</h3>
+  <p>log = ประวัติที่ตู้บันทึกเป็นช่วงๆ แต่ละ series เก็บเป็นก้อนไบต์ต่อเนื่อง ไบต์ที่ 0 ของก้อน = จุดที่ 0</p>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>คืออะไร</th><th>ตัวอย่าง</th></tr>
+    <tr><td>Points</td><td>จำนวนจุดต่อ series (= ความยาวก้อน ไบต์)</td><td>21 วัน × 12 จุด = <code>252</code></td></tr>
+    <tr><td>Number of data at</td><td>address ของไบต์ที่บอกว่าตู้บันทึกไปแล้วกี่จุด · จุดที่เกินจำนวนนี้ = ยังไม่มีข้อมูล (วาดนอกกราฟ หรือที่ค่า <code>beyond</code>) · เว้นว่าง = ทุกจุดมีข้อมูล</td><td>ไบต์นี้ = 40 → มีข้อมูล 40 จุดล่าสุด</td></tr>
+    <tr><td>Days</td><td>จำนวนวันบนแกน X (ป้ายวันซ้ายสุด)</td><td><code>21</code></td></tr>
+    <tr><td>Points per day</td><td>จุดต่อวัน ใช้วางเส้นแบ่งวัน</td><td>ทุก 2 ชม. = <code>12</code> · ทุก 4 ชม. = <code>6</code></td></tr>
+    <tr><td>Index 0 = newest</td><td>ติ๊ก = จุดที่ 0 คือใหม่สุด วาดชิดขวา (ตู้ส่วนใหญ่เป็นแบบนี้) · ไม่ติ๊ก = จุดที่ 0 เก่าสุด อยู่ซ้าย</td><td></td></tr>
+    <tr><td>X axis label</td><td>ข้อความใต้แกน X ของทุกกราฟ</td><td><code>Recording data per 2 hour for 21 days</code></td></tr>
+  </table></div>
+
+  <h3 id="f-volt">แท็บ General: Voltage (series convert = volt)</h3>
+  <p>ใช้กับ series ที่ Convert = <code>volt</code> เท่านั้น (แรงดันไฟบ้านสูงสุด / ต่ำสุด) · ไฟบ้าน AC ถูกแบ่งแรงดันลงมาให้ ADC ของบอร์ดอ่านค่า<b>ยอด</b>ได้ แล้วเก็บเป็นไบต์ 0–255 · 3 ช่องนี้ใช้แปลงไบต์กลับเป็นแรงดัน RMS ที่มิเตอร์วัดได้</p>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>คืออะไร</th><th>ค่าที่ใช้บ่อย</th></tr>
+    <tr><td>Supply vs</td><td>แรงดันเต็มสเกลของ ADC (ไบต์ 255 = แรงดันนี้) · เว้นว่าง = ใช้ Thermistor supply</td><td><code>5</code> หรือ <code>3.3</code></td></tr>
+    <tr><td>Divider ratio</td><td>อัตราของวงจรแบ่งแรงดัน = แรงดันที่ขา ADC ÷ แรงดันไฟบ้าน = R ล่าง ÷ (R บน + R ล่าง) · ค่าน้อย = ลดแรงดันลงมาก</td><td>R ล่าง 5.6 kΩ, รวม 990 kΩ → 5600 / 990000 = <code>0.005657</code></td></tr>
+    <tr><td>Peak factor</td><td>ตัวหารเปลี่ยนค่ายอดเป็น RMS · ไฟ AC รูปคลื่นไซน์ ยอด = RMS × √2</td><td><code>1.414</code> (= √2) · ถ้าบอร์ดวัดเป็น RMS อยู่แล้วใส่ <code>1</code></td></tr>
+  </table></div>
+  <p><b>สูตร</b>: V<sub>ADC</sub> = Supply vs × ไบต์ / 255 → V<sub>ยอด</sub> = V<sub>ADC</sub> ÷ Divider ratio → V<sub>RMS</sub> = V<sub>ยอด</sub> ÷ Peak factor · ไบต์ 0 = ไม่มีค่า</p>
+  <div class="note"><b>ตัวอย่าง</b> (Supply vs 5, ratio 0.005657, peak 1.414) ไบต์ = 94 →
+    V<sub>ADC</sub> = 5 × 94 / 255 = 1.843 V → ยอด = 1.843 / 0.005657 = 325.8 V → RMS = 325.8 / 1.414 = <b>230.4 V</b> (ไฟบ้านปกติ)</div>
+  <p><b>หา ratio จากรายงานเดิม</b>: เอาไบต์ (b) กับแรงดันที่รายงาน Excel แสดง (V) ของจุดเดียวกัน → ratio = Supply vs × b / 255 / (V × Peak factor) · ตั้งต่อรุ่นได้ที่ Edit model → Changes from the family → Voltage (เช่น รุ่นบอร์ด 3.3 V)</p>
+
+  <h3 id="f-sensors">แท็บ Sensors: เทอร์มิสเตอร์</h3>
+  <p>เทอร์มิสเตอร์ (NTC) = ตัวต้านทานที่ค่าลดลงเมื่อร้อนขึ้น · บนบอร์ดต่อเป็นวงจรแบ่งแรงดัน: Thermistor supply → <b>R pair</b> → (ขา ADC) → เทอร์มิสเตอร์ → GND · ADC เก็บแรงดันจุดกลางเป็นไบต์ 0–255</p>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>คืออะไร</th><th>ตัวอย่าง</th></tr>
+    <tr><td>Name</td><td>ชื่อเซนเซอร์ ใช้เลือกในแท็บ Series (ช่อง Sensor) และใน Edit model · เปลี่ยนชื่อ = เปลี่ยนใน Series ให้</td><td><code>F</code>, <code>TC2</code></td></tr>
+    <tr><td>T0 °C</td><td>อุณหภูมิอ้างอิงที่ผู้ผลิตบอกค่า R0 ไว้</td><td><code>25</code> หรือ <code>-20</code></td></tr>
+    <tr><td>B</td><td>ค่าคงที่ B (Beta) ของเทอร์มิสเตอร์ จาก datasheet บอกว่าค่าความต้านทานเปลี่ยนตามอุณหภูมิเร็วแค่ไหน</td><td><code>3435</code>, <code>3770</code></td></tr>
+    <tr><td>R0 kΩ</td><td>ความต้านทานของเทอร์มิสเตอร์ที่ T0</td><td><code>10</code> (ที่ 25 °C)</td></tr>
+    <tr><td>R pair kΩ</td><td>ตัวต้านทานคงที่ที่ต่ออนุกรมกับเทอร์มิสเตอร์บนบอร์ด (ฝั่งไฟเลี้ยง)</td><td><code>21</code></td></tr>
+    <tr><td>Used by</td><td>จำนวน series ที่ใช้เซนเซอร์นี้ (0 = ลบได้)</td><td></td></tr>
+  </table></div>
+  <p><b>สูตร</b>: V = supply × ไบต์ / 255 → R = V × R pair / (supply − V) → T = 1 / ( ln(R / R0) / B + 1 / (273.15 + T0) ) − 273.15 · ไบต์ 0 = เซนเซอร์ขาด / ไม่มีค่า</p>
+  <div class="note"><b>ตัวอย่าง</b> (supply 5, T0 −20, B 3770, R0 18.9, R pair 21) ไบต์ = 128 →
+    V = 2.510 V → R = 2.510 × 21 / 2.490 = 21.17 kΩ → T = <b>−21.9 °C</b> · ไบต์มากขึ้น = R มากขึ้น = เย็นลง</div>
+
+  <h3 id="f-series">แท็บ Series: ช่องในตาราง</h3>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>คืออะไร</th></tr>
+    <tr><td>ID</td><td>ชื่อสั้นใช้อ้างภายใน (กราฟ, การซ่อนต่อรุ่น <code>g0:ID</code>) ห้ามซ้ำ · เปลี่ยน ID = เปลี่ยนในกราฟให้ แต่ค่าซ่อนของรุ่นต้องติ๊กใหม่</td></tr>
+    <tr><td>Name</td><td>ชื่อที่ขึ้นใน legend และป้ายขวากราฟ</td></tr>
+    <tr><td>Address</td><td>address ของจุดที่ 0 · จุดที่ i อยู่ที่ Address + i</td></tr>
+    <tr><td>Convert</td><td>วิธีแปลงไบต์เป็นค่า: <code>therm</code> อุณหภูมิ · <code>bit</code> 0/1 · <code>nibble</code> ครึ่งไบต์ · <code>field</code> กลุ่มบิต · <code>lin</code> ไบต์ × + · <code>table</code> ตารางแปลง · <code>volt</code> แรงดันไฟบ้าน (ดูหัวข้อ 7)</td></tr>
+    <tr><td>Sensor</td><td>(therm) ชื่อเซนเซอร์จากแท็บ Sensors</td></tr>
+    <tr><td>Bit</td><td>(bit, field) บิตที่อ่าน 0 = บิตขวาสุด … 7 = บิตซ้ายสุด · field = บิตเริ่มต้น</td></tr>
+    <tr><td>Len</td><td>(field) จำนวนบิตที่อ่านต่อจาก Bit · เช่น Bit 4, Len 3 = บิต 4–6 ได้ค่า 0–7</td></tr>
+    <tr><td>High nibble</td><td>(nibble) ติ๊ก = 4 บิตบน, ไม่ติ๊ก = 4 บิตล่าง (ค่า 0–15)</td></tr>
+    <tr><td>×</td><td>(nibble, field, lin) คูณ · เช่น nibble เก็บหน่วย 10 นาที → × 10 ได้นาที</td></tr>
+    <tr><td>+</td><td>(field, lin) บวกหลังคูณ · เช่น lin × 0.5 + (−30) = ไบต์ 100 → 20</td></tr>
+    <tr><td>Table</td><td>(table) ชื่อตารางแปลงใน JSON <code>tables</code> (index = ค่าไบต์)</td></tr>
+    <tr><td>In graphs</td><td>จำนวนรายการในกราฟที่ใช้ series นี้ (0 = ยังไม่ได้วาดที่ไหน)</td></tr>
+  </table></div>
+  <p>ช่องที่วิธีแปลงนั้นไม่ใช้จะจาง · <code>div: 2</code> (1 ไบต์ใช้ 2 จุด) ตั้งในแท็บ JSON</p>
+
+  <h3 id="f-graphs">แท็บ Graphs</h3>
+  <div class="tblwrap"><table>
+    <tr><th>ช่อง</th><th>คืออะไร</th></tr>
+    <tr><td>Title</td><td>ชื่อกราฟ (ใช้ในหน้าแก้ ไม่ได้พิมพ์บนรายงาน)</td></tr>
+    <tr><td>Y min / Y max</td><td>ช่วงแกน Y · ค่าที่เกินช่วงถูกตัดที่ขอบกราฟ</td></tr>
+    <tr><td>Y step</td><td>ระยะเส้นตารางแกน Y เช่น 10</td></tr>
+    <tr><td>Unit</td><td>หน่วยต่อท้ายตัวเลขแกน Y เช่น °C</td></tr>
+    <tr><td>Y axis label</td><td>ข้อความแนวตั้งซ้ายกราฟ (ว่าง = ไม่แสดง)</td></tr>
+    <tr><td>เส้นระดับ: Label / y / Color / Dashed / Line</td><td>เส้นแนวนอนที่ความสูง y พร้อมป้ายด้านขวา · Dashed = เส้นประ · ไม่ติ๊ก Line = ป้ายอย่างเดียว</td></tr>
+    <tr><td>รายการ: Series / Type</td><td>series ที่วาด และวาดแบบไหน (line, mark, markv, point, step, levelmap, vacline ดูหัวข้อ 8)</td></tr>
+    <tr><td>Color / Symbol</td><td>สี #RRGGBB และสัญลักษณ์ (mark, markv, point)</td></tr>
+    <tr><td>y</td><td>(mark) ความสูงที่วางสัญลักษณ์เมื่อบิตเป็น 1 · ใช้วางแฟล็กหลายตัวเป็นแถวๆ ไม่ให้ทับกัน</td></tr>
+    <tr><td>y0 / y1</td><td>(step, vacline) ความสูงตอนเป็น 0 / ตอนเป็น 1</td></tr>
+    <tr><td>base</td><td>(markv) ความสูงฐาน · วางที่ base + ค่า (เช่น เวลาเปิดประตูวางจาก −50)</td></tr>
+    <tr><td>beyond</td><td>(line, point) ค่าที่ใช้กับจุดที่ยังไม่มีข้อมูล · ว่าง = นอกกราฟ, <code>0</code> = วาดที่ 0</td></tr>
+  </table></div>
+
+  <h3 id="f-tables">แท็บ Tables</h3>
+  <div class="tblwrap"><table>
+    <tr><th>ส่วน</th><th>ช่อง</th></tr>
+    <tr><td>Software (ADC)</td><td>Name (Main / Compressor) · Stock no. at = address ของ stock no. 6 ไบต์ (3 word) · Pad = จำนวนหลักของแต่ละ word เวลาต่อกัน · Parameter ver. at / Core ver. at = address ของ version (2 ไบต์ → V..R..)</td></tr>
+    <tr><td>Counters</td><td>Name · Address = ตัวนับ 2 ไบต์ (ไบต์บนก่อน) · × = คูณก่อนแสดง (เช่น ตัวนับเพิ่ม 1 ทุก 10 ครั้ง → × 10) · Unit</td></tr>
+    <tr><td>History</td><td>Codes at = address รหัส failure ครั้งล่าสุด (ครั้งถัดไปไบต์ถัดไป) · Elapse days at = address วันที่ผ่านมาของแต่ละครั้ง · ตาราง Code (hex) → Failure name</td></tr>
+    <tr><td>Error table</td><td>Day from 1st at / Day from last at / Total frequency at = address แถวแรกของแต่ละคอลัมน์ (แถวละ 2 ไบต์ เรียงลงไป) · Rows = ชื่อ error ตามลำดับในชิป</td></tr>
+    <tr><td>Cooling</td><td>F valve at / R valve at = address วันที่ 1 (วันละ 4 ไบต์ = 4 ช่วงรอบ compressor) · Speed ranges = ชื่อช่วงรอบ · Days · × · Unit</td></tr>
+  </table></div>
 </main>
 </body>
 </html>

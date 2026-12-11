@@ -1254,7 +1254,42 @@ function rpOvrRead(orig) {                                // overrides without h
   }
   return o;
 }
-$("#rp-mod-add").addEventListener("click", async () => { if (await rpModelDialog({ kind: RP.kind })) loadRpt(); });
+/* + Add family (2026-12-11 user): top button makes a family, models are added under each family (+ Add model to <family>).
+ * New family = draft v0 (empty, or a copy of another family's draft / published settings), then the family editor opens. */
+$("#rp-fam-add").addEventListener("click", async () => {
+  await rpLoadLists();
+  const kind = RP.kind, pw = kind === "pwrs";
+  const fams = RP.families.filter((f) => f.kind === kind);
+  const groups = [...new Set(fams.map((f) => f.grp).filter(Boolean))].sort();
+  let id = 0;
+  const ok = await ask(`Add ${RP_KIND_NAME[kind]} family`, `<p class="muted">The new family starts as a draft (v0). The family editor opens next: set it up,
+      then add models under it with "+ Add model to …" and press Publish.</p>
+    <label class="form">Family name<input name="nm" required maxlength="40" placeholder="${pw ? "e.g. RX-20HNB1" : "e.g. BONA"}"></label>
+    ${pw ? `<label class="form">Series (tree)<input name="grp" maxlength="20" list="rp-fam-grps" placeholder="e.g. HNB">
+      <datalist id="rp-fam-grps">${groups.map((g) => `<option value="${esc(g)}">`).join("")}</datalist></label>` : ""}
+    <label class="form">Start from<select name="src">
+      <option value="">Empty - fill in every setting yourself</option>
+      ${fams.map((f) => `<option value="${f.id}">Copy of ${esc(f.name)}${f.version ? "" : " (draft)"}</option>`).join("")}</select></label>
+    <p id="dlg-msg" class="msg"></p>`,
+    { ok: "Create", onOk: async (f) => {
+      const name = f.nm.value.trim();
+      if (!name) return "Type a family name.";
+      let profile = {}, group = pw ? f.grp.value.trim() : "";
+      try {
+        if (f.src.value) {
+          const src = (await api("/api/rp/families/" + f.src.value)).family;
+          profile = src.draft || (src.profile && Object.keys(src.profile).length ? src.profile : {});
+          if (pw && !group) group = src.grp || "";
+        }
+        id = (await api("/api/rp/families", { method: "POST", json: { kind, name, group, profile } })).id;
+        return "";
+      } catch (e) { return errText(e); }
+    } });
+  if (!ok || !id) return;
+  toast("Family created (draft)");
+  RP.models = null;
+  location.hash = "#family-" + id;
+});
 $("#rp-fam-rows").addEventListener("click", async (ev) => {
   const w = ev.target.closest("button[data-rqopen]");
   if (w) return rqOpen(Number(w.dataset.rqopen));

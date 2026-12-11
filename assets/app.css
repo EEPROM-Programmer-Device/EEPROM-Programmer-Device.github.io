@@ -485,3 +485,4 @@ tbody tr[hidden] { display: none !important; }
 .dlg .xp-m { display: flex; font-size: 13.5px; }
 .dlg .xp-m[hidden], .dlg .xp-fam[hidden] { display: none; }
 .dlg .xp-mods[hidden], .dlg .xp-pick[hidden] { display: none; }
+.fe-help { font: 400 12px var(--f-body); color: #38d6ff; margin-left: 6px; text-decoration: none; } .fe-help:hover { text-decoration: underline; }
